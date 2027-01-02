@@ -63,6 +63,23 @@
 	</screenshots>
 	<launchable type="desktop-id">dev.linwood.butterfly.desktop</launchable>
 	<releases>
+		<release version="2.6.6-rc.1" type="development" date="2027-01-02">
+			<description>
+				<ul>
+					<li>Re-export SVGs before sharing to exclude hidden parts of PDF pages</li>
+					<li>Restore text and tools in older notes and protect unreadable pages (#1442)</li>
+					<li>Restore stroke and fill colors in older stamps and tool presets</li>
+					<li>Keep packs, fonts, toolbars and presets in text notes</li>
+					<li>Preserve images and PDFs used on other pages</li>
+					<li>Save open notes to their new path after moves or renames (#1447)</li>
+					<li>Update stars, recents and offline pins on move or delete</li>
+					<li>Rename templates safely and update favorites and defaults (#1455)</li>
+					<li>Stop backups on read errors</li>
+					<li>Exclude previous backups from new backups</li>
+				</ul>
+			</description>
+			<url type="details">https://linwood.dev/butterfly/2.6.6-rc.1</url>
+		</release>
 		<release version="2.6.6-rc.0" type="development" date="2026-12-27">
 			<description>
 				<ul>
@@ -105,14 +122,7 @@
 
 			<url type="details">https://linwood.dev/butterfly/2.6.3</url>
 		</release>
-		<release version="2.6.2" type="stable" date="2026-10-28">
-			<description>
-				<ul>
-					<li>Fix selecting perfectly horizontal and vertical lines (#1323)</li>
-				</ul>
-			</description>
-			<url type="details">https://linwood.dev/butterfly/2.6.2</url>
-		</release>
+		<release version="2.6.2" type="stable" date="2026-10-28" />
 		<release version="2.6.1" type="stable" date="2026-10-15" />
 		<release version="2.6.0" type="stable" date="2026-09-28" />
 		<release version="2.5.5" date="2026-08-10" />
