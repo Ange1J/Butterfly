@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:butterfly/api/file_system.dart';
 import 'package:butterfly/cubits/settings.dart';
+import 'package:butterfly/models/viewport.dart';
 import 'package:butterfly/renderers/renderer.dart';
 import 'package:butterfly_api/butterfly_api.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,8 +18,14 @@ import 'pack.dart';
 class AssetDialog extends StatefulWidget {
   final PackAssetLocation? value;
   final String initialName;
+  final PackFileSystem packSystem;
 
-  const AssetDialog({super.key, this.value, this.initialName = ''});
+  const AssetDialog({
+    super.key,
+    required this.packSystem,
+    this.value,
+    this.initialName = '',
+  });
 
   @override
   State<AssetDialog> createState() => _AssetDialogState();
@@ -35,14 +42,14 @@ class _AssetDialogState extends State<AssetDialog> {
   void initState() {
     super.initState();
     _fileSystem = context.read<ButterflyFileSystem>();
-    _packSystem = _fileSystem.buildDefaultPackSystem();
+    _packSystem = widget.packSystem;
     _packsFuture = _getPacks();
     _pack = widget.value?.namespace;
     _name = widget.value?.key ?? widget.initialName;
   }
 
   Future<List<FileSystemFile<NoteData>>> _getPacks() =>
-      _fileSystem.getDefaultUserPacks();
+      _fileSystem.getUserPacksForSystem(_packSystem);
 
   Future<void> _createPack() async {
     final pack = await showDialog<NoteData>(
@@ -54,7 +61,7 @@ class _AssetDialogState extends State<AssetDialog> {
       pack,
       storage: _packSystem.storage,
     );
-    final packs = await _fileSystem.getDefaultUserPacks();
+    final packs = await _fileSystem.getUserPacksForSystem(_packSystem);
     if (!mounted) return;
     setState(() {
       _pack = createdPath;
@@ -149,15 +156,13 @@ class _AssetDialogState extends State<AssetDialog> {
 Future<void> addToPack(
   BuildContext context,
   DocumentBloc bloc,
+  DocumentLoadSuccess state,
   SettingsCubit settingsCubit,
-  List<PadElement> elements,
+  List<Renderer<PadElement>> selection,
   Rect rect,
 ) async {
-  final packSystem = context
-      .read<ButterflyFileSystem>()
-      .buildDefaultPackSystem();
-  final state = bloc.state;
-  if (state is! DocumentLoadSuccess) return;
+  final fileSystem = context.read<ButterflyFileSystem>();
+  final packSystem = fileSystem.buildDefaultPackSystem();
   final result = await showDialog<PackAssetLocation>(
     context: context,
     builder: (context) => MultiBlocProvider(
@@ -165,58 +170,71 @@ Future<void> addToPack(
         BlocProvider.value(value: settingsCubit),
         BlocProvider.value(value: bloc),
       ],
-      child: const AssetDialog(),
+      child: AssetDialog(packSystem: packSystem),
     ),
   );
-  if (result == null) return;
-  var pack = await packSystem.getFile(result.namespace);
-  if (pack == null) return;
-  final screenshot = await bloc.editorController.rendererCubit.render(
-    bloc.editorController,
-    state.data,
-    state.page,
-    state.info,
-    ImageExportOptions(
-      width: rect.width,
-      height: rect.height,
-      renderBackground: false,
-      x: rect.left,
-      y: rect.top,
-      quality: kThumbnailWidth / rect.width,
-    ),
-    docState: state,
+  if (result == null || bloc.isClosed) return;
+  final component = await buildPackComponent(bloc, state, selection, rect);
+  if (bloc.isClosed) return;
+  await fileSystem.updatePack(
+    result,
+    (pack) => pack.setComponent(result.key, component),
+    system: packSystem,
   );
-  Uint8List? thumbnail;
-  if (screenshot != null) {
-    thumbnail = screenshot.buffer.asUint8List();
-  }
-  final renderers = elements.map(Renderer.fromInstance).toList();
-  await Future.wait(
-    renderers.map(
-      (e) async => e.setup(
-        bloc.transformCubit,
-        state.data,
-        state.assetService,
-        state.page,
+}
+
+Future<ButterflyComponent> buildPackComponent(
+  DocumentBloc bloc,
+  DocumentLoadSuccess state,
+  List<Renderer<PadElement>> selection,
+  Rect rect,
+) async {
+  // Render exactly the elements that will be stored in the component.
+  final renderers = [
+    for (final selected in selection)
+      if (state.isLayerVisible(selected.layer))
+        Renderer.fromInstance(selected.element, selected.layer),
+  ];
+  try {
+    await Future.wait(
+      renderers.map(
+        (renderer) async => renderer.setup(
+          bloc.transformCubit,
+          state.data,
+          state.assetService,
+          state.page,
+        ),
       ),
-    ),
-  );
-  final transformed = <PadElement>[];
-  for (final renderer in renderers) {
-    final transformedRenderer = renderer.transform(
-      position: -rect.center,
-      relative: true,
     );
-    final activeRenderer = transformedRenderer ?? renderer;
-    transformed.add(activeRenderer.element);
-    transformedRenderer?.dispose();
-    if (!identical(transformedRenderer, renderer)) {
+    final screenshot = await bloc.editorController.rendererCubit.render(
+      bloc.editorController,
+      state.data,
+      state.page,
+      state.info,
+      ImageExportOptions(
+        width: rect.width,
+        height: rect.height,
+        renderBackground: false,
+        x: rect.left,
+        y: rect.top,
+        quality: kThumbnailWidth / rect.width,
+      ),
+      cameraViewport: CameraViewport.unbaked(unbakedElements: renderers),
+      docState: state,
+    );
+    final transformed = <PadElement>[];
+    for (final renderer in renderers) {
+      final moved = renderer.transform(position: -rect.center, relative: true);
+      transformed.add((moved ?? renderer).element);
+      if (!identical(moved, renderer)) moved?.dispose();
+    }
+    return ButterflyComponent(
+      elements: transformed,
+      thumbnail: screenshot == null ? null : Uint8List.sublistView(screenshot),
+    );
+  } finally {
+    for (final renderer in renderers) {
       renderer.dispose();
     }
   }
-  pack = pack.setComponent(
-    result.key,
-    ButterflyComponent(elements: transformed, thumbnail: thumbnail),
-  );
-  await packSystem.updateFile(result.namespace, pack);
 }

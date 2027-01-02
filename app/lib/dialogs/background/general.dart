@@ -60,14 +60,7 @@ class _GeneralBackgroundPropertiesViewState
           ),
         ),
         Expanded(
-          child: GridView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 200,
-              childAspectRatio: 1.1,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
-            ),
+          child: _BackgroundGrid(
             children: [
               ...patterns.map((template) {
                 return _BackgroundCard(
@@ -154,6 +147,45 @@ class _GeneralBackgroundPropertiesViewState
   }
 }
 
+class _BackgroundGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _BackgroundGrid({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    const padding = EdgeInsets.fromLTRB(20, 4, 20, 20);
+    const spacing = 16.0;
+    const maxWidth = 192.0;
+    final style = TextTheme.of(context).titleMedium!;
+    final lineHeight =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+        (style.height ?? 1);
+    // Reserve two lines even when a short label fits on one.
+    final labelHeight = 2 * lineHeight.ceil() + 8.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth - padding.horizontal;
+        final columns = max(
+          1,
+          ((width + spacing) / (maxWidth + spacing)).ceil(),
+        );
+        final cardWidth = (width - spacing * (columns - 1)) / columns;
+        return GridView(
+          padding: padding,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: cardWidth / kThumbnailRatio + labelHeight,
+            crossAxisSpacing: spacing,
+            mainAxisSpacing: spacing,
+          ),
+          children: children,
+        );
+      },
+    );
+  }
+}
+
 class _BackgroundCard extends StatelessWidget {
   final String title;
   final ImageProvider? image;
@@ -170,6 +202,7 @@ class _BackgroundCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
+      margin: EdgeInsets.zero,
       clipBehavior: .antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: const BorderRadius.all(Radius.circular(12)),
@@ -187,17 +220,14 @@ class _BackgroundCard extends StatelessWidget {
                   : Center(child: icon),
             ),
             Expanded(
-              child: Column(
-                mainAxisAlignment: .center,
-                children: [
-                  Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    maxLines: 2,
-                    overflow: .ellipsis,
-                    textAlign: .center,
-                  ),
-                ],
+              child: Center(
+                child: Text(
+                  title,
+                  style: TextTheme.of(context).titleMedium,
+                  maxLines: 2,
+                  overflow: .ellipsis,
+                  textAlign: .center,
+                ),
               ),
             ),
           ],

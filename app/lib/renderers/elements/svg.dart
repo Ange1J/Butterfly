@@ -57,13 +57,16 @@ class SvgRenderer extends Renderer<SvgElement> {
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) {
     final bounds = rect;
     if (!bounds.overlaps(viewportRect)) return;
+    final data = element.getUriData(document);
+    if (data == null) return;
     addSvgImage(
       xml,
       bounds,
-      element.getUriData(document, 'image/svg+xml').toString(),
+      data.toString(),
       flipX: element.width.isNegative,
       flipY: element.height.isNegative,
     );

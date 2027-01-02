@@ -36,12 +36,22 @@ enum SyncStatus {
   /// All file systems are synced and up to date.
   synced,
 
+  /// Changes are waiting for synchronization.
+  pending,
+
   /// At least one file system is currently syncing.
   syncing,
 
   /// At least one file system encountered an error during sync.
   error,
 }
+
+typedef SyncEntry = ({
+  SyncFileSystemType type,
+  String path,
+  SyncFile? file,
+  SyncFileSummary summary,
+});
 
 /// Represents the sync state for a single remote connection.
 ///
@@ -58,6 +68,10 @@ class const RemoteSyncState({
   /// Files pending synchronization for each file system type.
   final Map<SyncFileSystemType, List<SyncFile>> files = const {},
 
+  final Map<SyncFileSystemType, List<SyncOperation>> operations = const {},
+  final Map<SyncFileSystemType, String> scanErrors = const {},
+  final bool online = true,
+
   /// Unresolved conflicts for each file system type.
   final Map<SyncFileSystemType, List<SyncConflict>> conflicts = const {},
 
@@ -65,15 +79,31 @@ class const RemoteSyncState({
   final bool isSyncing = false,
 
   /// The last error message, if any sync operation failed.
-  final String? lastError,
+  String? lastError,
 }) {
-  /// Creates a copy of this state with the given fields replaced.
-  ///
-  /// Note: [lastError] is always replaced (not merged) to allow clearing errors.
+  final String? _syncError = lastError;
+
+  String? get lastError {
+    final errors = {
+      ?_syncError,
+      ...scanErrors.values,
+      for (final operation in operations.values.expand((ops) => ops))
+        if (operation.hasError)
+          operation.lastError == null
+              ? operation.path
+              : '${operation.path}: ${operation.lastError}',
+    };
+    return errors.isEmpty ? null : errors.join('\n');
+  }
+
+  /// File and progress updates preserve errors until the next sync.
   RemoteSyncState copyWith({
     ExternalStorage? storage,
     Map<SyncFileSystemType, SyncProgress>? progress,
     Map<SyncFileSystemType, List<SyncFile>>? files,
+    Map<SyncFileSystemType, List<SyncOperation>>? operations,
+    Map<SyncFileSystemType, String>? scanErrors,
+    bool? online,
     Map<SyncFileSystemType, List<SyncConflict>>? conflicts,
     bool? isSyncing,
     String? lastError,
@@ -82,52 +112,99 @@ class const RemoteSyncState({
       storage: storage ?? this.storage,
       progress: progress ?? this.progress,
       files: files ?? this.files,
+      operations: operations ?? this.operations,
+      scanErrors: scanErrors ?? this.scanErrors,
+      online: online ?? this.online,
       conflicts: conflicts ?? this.conflicts,
       isSyncing: isSyncing ?? this.isSyncing,
-      lastError: lastError,
+      lastError: lastError ?? _syncError,
     );
   }
 
-  /// Computes the aggregate sync status based on current state.
-  SyncStatus get status => switch (lastError) {
-    != null => .error,
-    _ when isSyncing => .syncing,
-    _ => .synced,
-  };
+  SyncFileSummary summary(
+    SyncFileSystemType type, {
+    String? path,
+    bool isDirectory = false,
+    Iterable<SyncFile>? entries,
+  }) {
+    final result = SyncFile.aggregateStatus(
+      entries ?? _visibleFiles(type),
+      operations[type] ?? const [],
+      path: path,
+      isDirectory: isDirectory,
+    );
+    return (
+      status: online ? result.status : FileSyncStatus.offline,
+      pending: result.pending,
+      failed:
+          result.failed || scanErrors.containsKey(type) || _syncError != null,
+    );
+  }
 
-  /// Returns `true` if there are any unresolved conflicts.
+  /// Include queued paths such as deletes, even when there is no cached file.
+  Iterable<SyncEntry> get entries sync* {
+    for (final type in SyncFileSystemType.values) {
+      final paths = SyncFile.indexByPath(
+        _visibleFiles(type),
+        operations[type] ?? const [],
+      );
+      for (final MapEntry(key: path, value: file) in paths.entries) {
+        final directory = file?.isDirectory ?? false;
+        yield (
+          type: type,
+          path: path,
+          file: file,
+          summary: summary(
+            type,
+            path: path,
+            isDirectory: directory,
+            entries: directory ? null : [?file],
+          ),
+        );
+      }
+    }
+  }
+
+  ({SyncStatus status, int pending}) get _overall {
+    var status = hasConflicts
+        ? SyncStatus.error
+        : isSyncing
+        ? SyncStatus.syncing
+        : SyncStatus.synced;
+    var pending = 0;
+    for (final type in SyncFileSystemType.values) {
+      final result = summary(type);
+      pending += result.pending;
+      if (result.failed || result.status == .conflict) {
+        status = .error;
+      } else if (status == .synced &&
+          (result.pending > 0 || result.status == .offline)) {
+        status = .pending;
+      }
+    }
+    return (status: status, pending: pending);
+  }
+
+  SyncStatus get status => _overall.status;
+
   bool get hasConflicts => conflicts.values.any((c) => c.isNotEmpty);
 
-  /// Returns the total number of files pending synchronization.
-  int get totalPendingFiles => visibleFiles.values.fold(
-    0,
-    (sum, list) => sum + list.where((file) => file.needsSync).length,
-  );
+  int get totalPendingFiles => _overall.pending;
 
-  Map<SyncFileSystemType, List<SyncFile>> get visibleFiles => files.map(
-    (type, typeFiles) => MapEntry(
-      type,
-      typeFiles.where((file) => _isVisibleSyncFile(type, file)).toList(),
-    ),
-  );
+  Iterable<SyncFile> _visibleFiles(SyncFileSystemType type) =>
+      (files[type] ?? const <SyncFile>[]).where(
+        (file) => _isVisibleSyncFile(type, file),
+      );
+
+  Map<SyncFileSystemType, List<SyncFile>> get visibleFiles => {
+    for (final type in files.keys) type: _visibleFiles(type).toList(),
+  };
 
   bool _isVisibleSyncFile(SyncFileSystemType type, SyncFile file) {
     if (type == .documents) return true;
     final path = file.location.path;
     return path.isNotEmpty && path != '/' && path != '.';
   }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is RemoteSyncState &&
-          runtimeType == other.runtimeType &&
-          storage.identifier == other.storage.identifier &&
-          isSyncing == other.isSyncing &&
-          lastError == other.lastError;
-
-  @override
-  int get hashCode => Object.hash(storage.identifier, isSyncing, lastError);
 }
 
 @immutable
@@ -142,10 +219,11 @@ class const SyncOverview({
     var cachedFiles = 0, pendingFiles = 0;
     var processed = 0, total = 0;
     for (final state in states) {
-      if (state.status == .error || status == .synced) status = state.status;
+      final current = state._overall;
+      if (current.status.index > status.index) status = current.status;
+      pendingFiles += current.pending;
       for (final files in state.visibleFiles.values) {
         cachedFiles += files.length;
-        pendingFiles += files.where((file) => file.needsSync).length;
       }
       if (!state.isSyncing) continue;
       for (final batch in state.progress.values) {
@@ -173,13 +251,17 @@ class const SyncOverview({
 /// - Managing online/offline status
 class RemoteSync(
   final ButterflyFileSystem fileSystem,
-  final ExternalStorage storage,
-) {
+  final ExternalStorage storage, {
+  bool online = true,
+}) {
   final BehaviorSubject<RemoteSyncState> _stateSubject = .seeded(
-    RemoteSyncState(storage: storage),
+    RemoteSyncState(storage: storage, online: online),
   );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+  final _operationSubscriptions =
+      <SyncFileSystemType, StreamSubscription<List<SyncOperation>>>{};
   Future<Map<SyncFileSystemType, FullSyncResult?>>? _activeSync;
+  int _refreshGeneration = 0;
 
   final DocumentFileSystem documentSystem = fileSystem.buildDocumentSystem(
     storage,
@@ -192,6 +274,7 @@ class RemoteSync(
       .buildDocumentStateSystem(storage);
 
   this {
+    setOnlineStatus(online);
     _initFileSystems();
     unawaited(refreshFiles());
   }
@@ -214,26 +297,25 @@ class RemoteSync(
         _stateSubject.add(
           currentState.copyWith(
             progress: {...currentState.progress, type: progress},
-            isSyncing: progress.isRunning || _isAnySyncing(exclude: type),
+            isSyncing:
+                _activeSync != null ||
+                progress.isRunning ||
+                _isAnySyncing(exclude: type),
           ),
         );
       }),
     );
 
     _subscriptions.add(
-      remoteSystem.conflictStream.listen((conflict) {
-        final currentState = _stateSubject.value;
-        final currentConflicts = List<SyncConflict>.from(
-          currentState.conflicts[type] ?? [],
+      remoteSystem.conflictStream.listen((_) {
+        _stateSubject.add(
+          state.copyWith(
+            conflicts: {
+              ...state.conflicts,
+              type: remoteSystem.pendingConflicts,
+            },
+          ),
         );
-        if (!currentConflicts.any((c) => c.path == conflict.path)) {
-          currentConflicts.add(conflict);
-          _stateSubject.add(
-            currentState.copyWith(
-              conflicts: {...currentState.conflicts, type: currentConflicts},
-            ),
-          );
-        }
       }),
     );
   }
@@ -300,32 +382,58 @@ class RemoteSync(
   ) async {
     talker.info('Syncing remote: ${storage.identifier}');
 
-    _stateSubject.add(state.copyWith(isSyncing: true, lastError: null));
+    _stateSubject.add(
+      RemoteSyncState(
+        storage: storage,
+        files: state.files,
+        online: state.online,
+        operations: state.operations,
+        isSyncing: true,
+      ),
+    );
 
     final results = <SyncFileSystemType, FullSyncResult?>{};
-    String? firstError;
+    final errors = <String>[];
 
     for (final type in SyncFileSystemType.values) {
+      if (isDisposed) return results;
       try {
-        results[type] = await syncFileSystem(
+        final result = await syncFileSystem(
           type,
           conflictResolution: conflictResolution,
         );
+        results[type] = result;
+        if (result != null) {
+          // Queue failures follow their live operations, including retries.
+          errors.addAll(
+            result.errors
+                .where((e) => e.action != .queued)
+                .map((e) => e.failureDescription),
+          );
+        }
       } catch (e, stackTrace) {
         talker.error(
           'Failed to sync $type for ${storage.identifier}',
           e,
           stackTrace,
         );
-        firstError ??= e.toString();
+        errors.add(e.toString());
         results[type] = null;
       }
     }
 
     await refreshFiles();
-    _stateSubject.add(state.copyWith(isSyncing: false, lastError: firstError));
+    if (isDisposed) return results;
+    _stateSubject.add(
+      state.copyWith(
+        isSyncing: false,
+        lastError: errors.isEmpty ? null : errors.join('\n'),
+      ),
+    );
 
-    if (firstError == null) {
+    // Updating lastSynced recreates the connection and loses any pending
+    // conflict resolutions held by its remote file system.
+    if (status == .synced) {
       if (storage is RemoteStorage) {
         await fileSystem.settingsCubit.updateLastSynced(storage.identifier);
       }
@@ -368,7 +476,29 @@ class RemoteSync(
   ///
   /// Returns an empty list if no remote system is configured for [type].
   Future<List<SyncFile>> getSyncFiles(SyncFileSystemType type) async {
-    return _getRemoteSystem(type)?.getAllSyncFiles() ?? [];
+    final system = _getRemoteSystem(type);
+    if (system == null) return [];
+    _operationSubscriptions[type] ??= system.operationsStream.listen(
+      (operations) {
+        final wasPending = state.operations[type]?.isNotEmpty ?? false;
+        _stateSubject.add(
+          state.copyWith(operations: {...state.operations, type: operations}),
+        );
+        if (wasPending && operations.isEmpty && _activeSync == null) {
+          unawaited(refreshFiles());
+        }
+      },
+      onError: (Object error) {
+        _operationSubscriptions.remove(type);
+        _stateSubject.add(
+          state.copyWith(
+            scanErrors: {...state.scanErrors, type: error.toString()},
+          ),
+        );
+      },
+      cancelOnError: true,
+    );
+    return system.getAllSyncFiles();
   }
 
   /// Refreshes the list of files needing synchronization.
@@ -376,20 +506,30 @@ class RemoteSync(
   /// Errors for individual file system types are logged but do not
   /// prevent other types from being refreshed.
   Future<void> refreshFiles() async {
+    if (isDisposed) return;
+    final generation = ++_refreshGeneration;
     final files = <SyncFileSystemType, List<SyncFile>>{};
+    final scanErrors = <SyncFileSystemType, String>{};
 
     await Future.wait(
       SyncFileSystemType.values.map((type) async {
         try {
           files[type] = await getSyncFiles(type);
+          if (!_operationSubscriptions.containsKey(type) &&
+              state.scanErrors[type] != null) {
+            scanErrors[type] = state.scanErrors[type]!;
+          }
         } catch (e, stackTrace) {
           talker.warning('Failed to get sync files for $type', e, stackTrace);
+          scanErrors[type] = e.toString();
           files[type] = [];
         }
       }),
     );
 
-    _stateSubject.add(state.copyWith(files: files));
+    // A previous scan can finish after a sync or conflict resolution.
+    if (isDisposed || generation != _refreshGeneration) return;
+    _stateSubject.add(state.copyWith(files: files, scanErrors: scanErrors));
   }
 
   /// Resolves a conflict for a specific path and file system type.
@@ -413,15 +553,14 @@ class RemoteSync(
         fileSystem.invalidatePackStorage(storage);
       }
     }
-
-    // Remove resolved conflict from state
-    final updatedConflicts = (state.conflicts[type] ?? [])
-        .where((c) => c.path != path)
-        .toList();
+    if (isDisposed || !result.success || resolution == .skip) return result;
 
     _stateSubject.add(
-      state.copyWith(conflicts: {...state.conflicts, type: updatedConflicts}),
+      state.copyWith(
+        conflicts: {...state.conflicts, type: remoteSystem.pendingConflicts},
+      ),
     );
+    await refreshFiles();
 
     return result;
   }
@@ -433,6 +572,9 @@ class RemoteSync(
     for (final type in SyncFileSystemType.values) {
       _getRemoteSystem(type)?.setOnlineStatus(online);
     }
+    if (state.online == online) return;
+    _stateSubject.add(state.copyWith(online: online));
+    if (online) unawaited(refreshFiles());
   }
 
   /// Performs automatic synchronization based on the given [mode].
@@ -474,7 +616,10 @@ class RemoteSync(
     if (_isDisposed) return;
     _isDisposed = true;
 
-    for (final subscription in _subscriptions) {
+    for (final subscription in [
+      ..._subscriptions,
+      ..._operationSubscriptions.values,
+    ]) {
       subscription.cancel();
     }
     _subscriptions.clear();
@@ -589,22 +734,28 @@ class SyncService(
     }
 
     talker.info('Creating sync for remote: $remote');
-    final sync = RemoteSync(fileSystem, storage);
+    final sync = RemoteSync(fileSystem, storage, online: _isOnline);
 
     _subscriptions.add(sync.stateStream.listen((_) => _refreshStatus()));
     _syncs[remote] = sync;
 
     // Trigger auto-sync based on settings
-    if (autoSync) {
+    if (autoSync && _isOnline) {
       unawaited(sync.autoSync(settingsCubit.state.syncMode));
     }
 
     return sync;
   }
 
-  void _removeSync(String remote) {
+  void _removeSync(String remote, [RemoteStorage? replacement]) {
     final sync = _syncs.remove(remote);
-    sync?.dispose();
+    if (sync == null) return;
+    // Let the current request finish, but stop the previous account's retries.
+    if (documentConnectionKey(sync.storage) !=
+        documentConnectionKey(replacement)) {
+      sync.setOnlineStatus(false);
+    }
+    sync.dispose();
   }
 
   /// Sync all remotes
@@ -612,7 +763,9 @@ class SyncService(
     talker.info('Syncing all remotes');
     if (kIsWeb) return;
 
-    for (final sync in _syncs.values) {
+    // Each successful sync may replace its own entry via updateLastSynced.
+    for (final sync in _syncs.values.toList()) {
+      if (sync.isDisposed) continue;
       await sync.sync(conflictResolution: conflictResolution);
     }
   }
@@ -626,6 +779,25 @@ class SyncService(
     if (sync != null) {
       await sync.sync(conflictResolution: conflictResolution);
     }
+  }
+
+  /// Unpin one document subtree, or all documents when [path] is omitted.
+  Future<void> removeDocumentCache(String identifier, [String? path]) async {
+    final before = settingsCubit.getRemote(identifier);
+    if (before is! RemoteStorage) return;
+    if (path == null) {
+      await settingsCubit.clearCaches(identifier);
+    } else {
+      await settingsCubit.removeCache(identifier, path);
+    }
+    // Use the new pins so independent subfolders remain available offline.
+    final storage = settingsCubit.getRemote(identifier);
+    if (storage is! RemoteStorage ||
+        documentConnectionKey(storage) != documentConnectionKey(before)) {
+      return;
+    }
+    final system = fileSystem.buildDocumentSystem(storage).remoteSystem;
+    await system?.deleteCachedContent(path ?? '/');
   }
 
   void _loadSettings(ButterflySettings settings) {
@@ -650,35 +822,13 @@ class SyncService(
     // Recreate existing syncs when settings such as pinned cache paths changed.
     for (final storage in settings.connections.whereType<RemoteStorage>()) {
       final sync = _syncs[storage.identifier];
-      if (sync != null && _shouldRecreateSync(sync.storage, storage)) {
-        _removeSync(storage.identifier);
+      if (sync != null && !storage.hasSameSyncConfiguration(sync.storage)) {
+        _removeSync(storage.identifier, storage);
         _createSync(storage.identifier, autoSync: false);
       }
     }
 
     _refreshStatus();
-  }
-
-  bool _shouldRecreateSync(ExternalStorage oldStorage, RemoteStorage storage) {
-    if (oldStorage is! RemoteStorage) return true;
-    return oldStorage.url != storage.url ||
-        oldStorage.username != storage.username ||
-        oldStorage.certificateSha1 != storage.certificateSha1 ||
-        oldStorage.lastSynced != storage.lastSynced ||
-        !mapEquals(oldStorage.paths, storage.paths) ||
-        !_mapListEquals(oldStorage.pinnedPaths, storage.pinnedPaths);
-  }
-
-  bool _mapListEquals(
-    Map<String, List<String>> first,
-    Map<String, List<String>> second,
-  ) {
-    if (first.length != second.length) return false;
-    for (final entry in first.entries) {
-      final other = second[entry.key];
-      if (other == null || !listEquals(entry.value, other)) return false;
-    }
-    return true;
   }
 
   void _refreshStatus() {

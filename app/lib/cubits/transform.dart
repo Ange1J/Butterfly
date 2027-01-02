@@ -19,6 +19,13 @@ part 'transform.freezed.dart';
 
 const kMinZoom = 0.1;
 const kMaxZoom = 10.0;
+const kInfiniteZoomFlag = 'infiniteZoom';
+const kMinInfiniteZoom = 1e-8;
+// At 1,000 document units from the origin a double still resolves ~0.11 px.
+const kMaxInfiniteZoom = 1e12;
+typedef ZoomLimits = ({double min, double max});
+const _standardZoom = (min: kMinZoom, max: kMaxZoom);
+const _infiniteZoom = (min: kMinInfiniteZoom, max: kMaxInfiniteZoom);
 const kRoundPrecision = 3;
 const kDrag = 0.001;
 const kBoundsSnapBackDuration = 0.18;
@@ -45,9 +52,16 @@ class const CameraTransform([
   CameraTransform withPointPosition(Point<double> position) =>
       CameraTransform(pixelRatio, position.toOffset(), size, rotation);
 
-  CameraTransform withSize(double size, [Offset cursor = .zero]) {
-    // Set size and focus on cursor if provided
-    final double newSize = size.clamp(kMinZoom, kMaxZoom);
+  double _clampZoom(double value, ZoomLimits limits) =>
+      value.isFinite ? value.clamp(limits.min, limits.max) : size;
+
+  CameraTransform withSize(
+    double size, [
+    Offset cursor = .zero,
+    ZoomLimits limits = _standardZoom,
+  ]) {
+    final newSize = _clampZoom(size, limits);
+    if (newSize == this.size && friction == null) return this;
     return CameraTransform(
       pixelRatio,
       localToGlobal(cursor) - cursor.rotate(Offset.zero, -rotation) / newSize,
@@ -92,10 +106,9 @@ class const CameraTransform([
     );
   }
 
-  void applyToCanvas(Canvas canvas) {
+  void applyRotationAndScale(Canvas canvas) {
     canvas.rotate(rotation);
     canvas.scale(size);
-    canvas.translate(-position.dx, -position.dy);
   }
 
   double _getFinalTime(
@@ -122,20 +135,24 @@ class const CameraTransform([
     Offset velocityPosition,
     double velocitySize, {
     Rect? positionBounds,
+    ZoomLimits limits = _standardZoom,
   }) {
     final simX = _getSimulation(velocityPosition.dx);
     final finalX = simX.finalX;
     final simY = _getSimulation(velocityPosition.dy);
     final finalY = simY.finalX;
-    final durationPosition = _getFinalTime(velocityPosition.distance, kDrag);
+    final durationPosition = _getFinalTime(
+      velocityPosition.distance * size,
+      kDrag,
+    );
     final finalPos = Offset(finalX, finalY);
-    final simScale = _getSimulation(velocitySize);
-    final finalSize = simScale.finalX;
+    // Pinch velocity is relative to the current zoom.
+    final scaleFactor = exp(_getSimulation(velocitySize).finalX);
     final durationSize = _getFinalTime(velocitySize, kDrag);
     final finalPosition = positionBounds == null
         ? position - finalPos
         : _clampPosition(position - finalPos, positionBounds);
-    final finalScale = (size + finalSize).clamp(kMinZoom, kMaxZoom);
+    final finalScale = _clampZoom(size * scaleFactor, limits);
     var duration = max(durationPosition, durationSize);
     if (!duration.isFinite) {
       duration = 0;
@@ -177,13 +194,25 @@ class const CameraTransform([
   }
 }
 
-class TransformCubit(double pixelRatio, [Offset? position])
-    extends Cubit<CameraTransform> {
-  this : super(CameraTransform(pixelRatio, position ?? .zero));
+class TransformCubit(
+  double pixelRatio, {
+  Offset position = .zero,
+  final SettingsCubit? settings,
+}) extends Cubit<CameraTransform> {
+  this : super(CameraTransform(pixelRatio, position));
+
+  bool get infiniteZoom => settings?.state.hasFlag(kInfiniteZoomFlag) ?? false;
+  ZoomLimits get zoomLimits => infiniteZoom ? _infiniteZoom : _standardZoom;
+  SliderScale get zoomScale =>
+      infiniteZoom ? SliderScale.logarithmic : SliderScale.linear;
+
+  double toolScale({bool zoomDependent = false}) =>
+      zoomDependent || infiniteZoom ? state.size : 1;
 
   double toCameraScale(double percent, double reference) {
-    if (percent <= kMinZoom / reference * 100) return kMinZoom;
-    if (percent >= kMaxZoom / reference * 100) return kMaxZoom;
+    final limits = zoomLimits;
+    if (percent <= limits.min / reference * 100) return limits.min;
+    if (percent >= limits.max / reference * 100) return limits.max;
     return percent / 100 * reference;
   }
 
@@ -192,14 +221,14 @@ class TransformCubit(double pixelRatio, [Offset? position])
   void teleport(Offset position, [double? scale, double? rotation]) => emit(
     state
         .withPosition(position)
-        .withSize(scale ?? state.size)
+        .withSize(scale ?? state.size, .zero, zoomLimits)
         .withRotation(rotation ?? state.rotation),
   );
 
   void zoom(double delta, [Offset cursor = .zero]) =>
-      emit(state.withSize(state.size * delta, cursor));
+      size(state.size * delta, cursor);
 
-  void focus(Offset cursor) => emit(state.withSize(state.size, cursor));
+  void focus(Offset cursor) => size(state.size, cursor);
 
   void rotate(double delta, [Offset cursor = .zero]) =>
       emit(state.withRotation(state.rotation + delta, cursor));
@@ -207,7 +236,7 @@ class TransformCubit(double pixelRatio, [Offset? position])
   void reset() => emit(CameraTransform(state.pixelRatio));
 
   void size(double size, [Offset cursor = .zero]) =>
-      emit(state.withSize(size, cursor));
+      emit(state.withSize(size, cursor, zoomLimits));
 
   void teleportToWaypoint(Waypoint waypoint) =>
       teleport(waypoint.position.toOffset(), waypoint.scale ?? state.size);
@@ -223,11 +252,15 @@ class TransformCubit(double pixelRatio, [Offset? position])
     }
 
     final effectiveScreen = screen / resolution.multiplier;
-    final width = effectiveScreen.width / area.width;
-    final height = effectiveScreen.height / area.height;
-    final size = min(width, height).clamp(kMinZoom, kMaxZoom);
+    final rotation = CameraTransform(1, Offset.zero, 1, state.rotation);
+    final bounds = rotation.globalToLocalRect(Offset.zero & area.rect.size);
+    final width = effectiveScreen.width / bounds.width;
+    final height = effectiveScreen.height / bounds.height;
+    final limits = zoomLimits;
+    final size = min(width, height).clamp(limits.min, limits.max);
     final position =
-        area.rect.center - effectiveScreen.center(Offset.zero) / size;
+        area.rect.center -
+        rotation.localToGlobalDelta(effectiveScreen.center(Offset.zero)) / size;
     teleport(position, size);
   }
 
@@ -240,6 +273,7 @@ class TransformCubit(double pixelRatio, [Offset? position])
       velocityPosition,
       velocitySize,
       positionBounds: positionBounds,
+      limits: zoomLimits,
     ),
   );
 
@@ -580,20 +614,13 @@ class TransformCubit(double pixelRatio, [Offset? position])
     Offset cursor = .zero,
     bool force = false,
   }) {
-    final locks = runtime.viewCubit.state.locks;
-    if (locks.lockZoom && !force) {
-      delta = 1;
-    }
-    if (delta == 1) {
-      return;
-    }
-    if (force) {
-      zoom(delta, cursor);
-      return;
-    }
-    final transform = state.withSize(state.size * delta, cursor);
-    final clamped = _clampTransform(transform: transform, runtime: runtime);
-    teleport(clamped.position, clamped.size);
+    if (delta == 1) return;
+    sizeConstrained(
+      state.size * delta,
+      runtime: runtime,
+      cursor: cursor,
+      force: force,
+    );
   }
 
   void rotateConstrained(
@@ -616,15 +643,12 @@ class TransformCubit(double pixelRatio, [Offset? position])
   }) {
     final locks = runtime.viewCubit.state.locks;
     if (locks.lockZoom && !force) return;
-    if (force) {
-      this.size(size, cursor);
-      return;
-    }
-    final transform = _clampTransform(
-      transform: state.withSize(size, cursor),
-      runtime: runtime,
+    final transform = state.withSize(size, cursor, zoomLimits);
+    emit(
+      force
+          ? transform
+          : _clampTransform(transform: transform, runtime: runtime),
     );
-    teleport(transform.position, transform.size);
   }
 
   void slideConstrained(

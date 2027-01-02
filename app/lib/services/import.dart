@@ -8,6 +8,7 @@ import 'package:butterfly/api/file_system.dart';
 import 'package:butterfly/cubits/editor_controller.dart';
 import 'package:butterfly/cubits/transform.dart';
 import 'package:butterfly/services/asset.dart';
+import 'package:butterfly/helpers/page.dart';
 import 'package:butterfly/helpers/svg.dart';
 import 'package:butterfly/helpers/pdf.dart';
 import 'package:butterfly/handlers/handler.dart';
@@ -93,15 +94,92 @@ Future<void> prepareImportedRenderers(
   ),
 );
 
+// While combining files, a preset points at an imported page by name, or at
+// the placement page with an empty string. addPage supplies the actual IDs.
+class _ImportLayout {
+  final areas = <Area>[];
+  final pages = <(String, DocumentPage)>[];
+  final presets = <ExportPreset>[];
+  final Set<String> _areaNames;
+  final _pageNames = <String>{};
+
+  _ImportLayout({DocumentPage? page}) : _areaNames = page?.getAreaNames() ?? {};
+
+  void append(ImportResult result, [CameraTransform? placement]) {
+    Area place(Area area) =>
+        placement == null ? area : placeImportedArea(area, placement);
+
+    final areaNames = <String, String>{};
+    for (final area in result.areas) {
+      final name = reserveUniqueName(
+        _areaNames,
+        area.name.isEmpty ? 'Area' : area.name,
+      );
+      areaNames[area.name] = name;
+      areas.add(place(area).copyWith(name: name));
+    }
+    final pageNames = <String, String>{};
+    for (final (base, page) in result.pages) {
+      var name = base ?? '';
+      if (base != null && base.isNotEmpty) {
+        var suffix = 1;
+        while (!_pageNames.add(name)) {
+          name = '$base ${suffix++}';
+        }
+        pageNames[base] = name;
+      }
+      pages.add((name, page));
+    }
+    for (final preset in result.exportPresets) {
+      presets.add(
+        preset.copyWith(
+          areas: [
+            for (final entry in preset.areas)
+              if (entry.page.isEmpty)
+                entry.copyWith(
+                  name: areaNames[entry.name] ?? entry.name,
+                  area: entry.area == null ? null : place(entry.area!),
+                )
+              else
+                entry.copyWith(page: pageNames[entry.page] ?? entry.page),
+          ],
+        ),
+      );
+    }
+  }
+}
+
 class ImportResult {
   final ImportService service;
   final NoteData? document;
   final NoteFile? file;
   final List<PadElement> elements;
-  final Map<String, Uint8List> assets;
-  final List<(String?, DocumentPage)> pages;
+  // Opening a ready document returns it directly. Only merging it into
+  // another note needs the individual pages, assets and bundled packs.
+  final Map<String, Uint8List>? _assets;
+  late final Map<String, Uint8List> assets =
+      _assets ?? document!.getAllAssets();
+  final List<(String?, DocumentPage)>? _pages;
+  late final List<(String?, DocumentPage)> pages =
+      _pages ??
+      document!
+          .getPages(true)
+          .map((e) {
+            final page = document!.getPage(e);
+            if (page == null) return null;
+            return (NoteData.getPageNameFromRealName(e), page);
+          })
+          .nonNulls
+          .toList();
   final List<Area> areas;
-  final List<NoteData> packs;
+  final List<NoteData>? _packs;
+  late final List<NoteData> packs =
+      _packs ??
+      document!
+          .getBundledPacks()
+          .map((e) => document!.getBundledPack(e))
+          .nonNulls
+          .toList();
   final bool choosePosition;
   final bool documentReady;
   final List<ExportPreset> exportPresets;
@@ -111,31 +189,19 @@ class ImportResult {
     required this.document,
     this.file,
     this.elements = const [],
-    this.assets = const {},
-    this.pages = const [],
+    Map<String, Uint8List> this._assets = const {},
+    List<(String?, DocumentPage)> this._pages = const [],
     this.areas = const [],
-    this.packs = const [],
+    List<NoteData> this._packs = const [],
     this.exportPresets = const [],
     this.choosePosition = false,
   }) : documentReady = false;
   ImportResult.ready({required this.service, required NoteData this.document})
     : file = null,
       elements = const [],
-      assets = document.getAllAssets(),
-      pages = document
-          .getPages(true)
-          .map((e) {
-            final page = document.getPage(e);
-            if (page == null) return null;
-            return (NoteData.getPageNameFromRealName(e), page);
-          })
-          .nonNulls
-          .toList(),
-      packs = document
-          .getBundledPacks()
-          .map((e) => document.getBundledPack(e))
-          .nonNulls
-          .toList(),
+      _assets = null,
+      _pages = null,
+      _packs = null,
       areas = const [],
       exportPresets = const [],
       choosePosition = false,
@@ -167,26 +233,32 @@ class ImportResult {
     }
     final importAssets = _importAssets;
     final state = service._getState();
-    DocumentPage page =
-        state?.page ?? document.getPage() ?? DocumentDefaults.createPage();
+    var pageName = state?.pageName ?? document.getPages(true).firstOrNull ?? '';
+    var page =
+        state?.page ??
+        document.getPage(pageName) ??
+        DocumentDefaults.createPage();
+    final info = document.getInfo() ?? DocumentDefaults.createInfo();
     List<PadElement> imported;
     (document, imported) = await importAssetsAsync(
       document,
       elements,
       assets: importAssets,
     );
-    if (imported.isNotEmpty) {
+    final layout = _ImportLayout(page: page)..append(this);
+    if (imported.isNotEmpty || layout.areas.isNotEmpty) {
       page = page.copyWith(
+        areas: [...page.areas, ...layout.areas],
         layers: [
-          DocumentLayer(
-            content: [...page.content, ...imported],
-            id: createUniqueId(),
-          ),
+          ...page.layers,
+          if (imported.isNotEmpty)
+            DocumentLayer(content: imported, id: createUniqueId()),
         ],
       );
-      document = document.setPage(page).$1;
+      (document, pageName) = document.setPage(page, pageName);
     }
-    for (final (name, page) in pages) {
+    final pageIds = {'': pageName};
+    for (final (name, page) in layout.pages) {
       final layers = <DocumentLayer>[];
       for (final layer in page.layers) {
         List<PadElement> imported;
@@ -195,11 +267,18 @@ class ImportResult {
           layer.content,
           assets: importAssets,
         );
-        layers.add(layer.copyWith(content: imported));
+        layers.add(layer.copyWith(id: createUniqueId(), content: imported));
       }
-      (document, _) = document.addPage(
+      final (updated, id) = document.addPage(
         page.copyWith(layers: layers),
-        name ?? '',
+        name,
+      );
+      document = updated;
+      if (name.isNotEmpty) pageIds[name] = id;
+    }
+    if (layout.presets.isNotEmpty) {
+      document = document.setInfo(
+        info.withImportedPresets(layout.presets, pageIds),
       );
     }
     for (final pack in packs) {
@@ -207,8 +286,6 @@ class ImportResult {
     }
     return document;
   }
-
-  Future<NoteFile> exportFile() async => file ?? (await export()).toFile();
 
   Future<void> submit({
     bool? choosePosition,
@@ -221,22 +298,97 @@ class ImportResult {
     final state = service._getState();
     final context = service.context;
     final bloc = service.bloc;
-    for (final MapEntry(key: path, value: data) in _archiveAssets.entries) {
-      bloc?.add(AssetUpdated(path, data));
+    if (state == null || bloc == null || bloc.isClosed || !context.mounted) {
+      return;
     }
-    if (choosePosition &&
-        state != null &&
-        (elements.isNotEmpty || areas.isNotEmpty)) {
-      final controller = bloc!.editorController;
+
+    void commit(
+      DocumentLoadSuccess state,
+      CameraTransform? placement,
+      List<PadElement> placedElements,
+    ) {
+      final targetPage = pageName ?? state.pageName;
+      final layout = _ImportLayout(
+        page: exportPresets.isEmpty
+            ? null
+            : targetPage == state.pageName
+            ? state.page
+            : state.data.getPage(targetPage),
+      )..append(this, placement);
+
+      // Keep each preset in the same undo step as the content it references.
+      final pagePresets = <ExportPreset>[];
+      final placementPresets = <ExportPreset>[];
+      for (final preset in layout.presets) {
+        if (layout.pages.isNotEmpty &&
+            preset.areas.any((area) => area.page.isNotEmpty)) {
+          pagePresets.add(preset);
+        } else {
+          placementPresets.add(preset);
+        }
+      }
+
+      // Asset and metadata events publish synchronously. ElementsCreated and
+      // PagesAdded then import their assets under the same edit lock, in order.
+      for (final MapEntry(key: path, value: data) in _archiveAssets.entries) {
+        bloc.add(AssetUpdated(path, data));
+      }
+      for (final pack in packs) {
+        bloc.add(PackAdded(pack));
+      }
+      if (layout.areas.isNotEmpty) {
+        bloc.add(
+          AreasCreated([
+            for (final area in layout.areas)
+              AreaPreset(page: targetPage, area: area),
+          ]),
+        );
+      }
+      if (placedElements.isNotEmpty) {
+        bloc.add(
+          ElementsCreated(
+            placedElements,
+            assets: _importAssets,
+            pageName: targetPage,
+            layer: layer ?? state.currentLayer,
+            exportPresets: placementPresets.isEmpty ? null : placementPresets,
+          ),
+        );
+      } else if (placementPresets.isNotEmpty) {
+        for (final preset in state.info.resolveImportedPresets(
+          placementPresets,
+          {'': targetPage},
+        )) {
+          bloc.add(ExportPresetCreated(preset.name, preset.areas));
+        }
+      }
+      if (layout.pages.isNotEmpty) {
+        bloc.add(
+          CopiedPages(
+            [
+              for (final (name, page) in layout.pages)
+                PageAddedDetails(page: page, name: name),
+            ],
+            targetPage: targetPage,
+            exportPresets: pagePresets,
+          ),
+        );
+      }
+    }
+
+    if (choosePosition && (elements.isNotEmpty || areas.isNotEmpty)) {
+      final controller = bloc.editorController;
       controller.toolCubit.resetSelection();
       final tool = ImportTool(
         elements: elements,
         areas: areas,
         assets: _importAssets,
       );
-      final handler = ImportHandler(tool);
+      // Wait until placement before changing the document. Adding pages now
+      // would switch away from the destination and discard the temporary tool.
+      final handler = ImportHandler(tool, onPlace: commit);
       await handler.prepare(state, controller.transformCubit);
-      if (bloc.isClosed) {
+      if (!service._isCurrentTarget(state)) {
         handler.dispose(bloc);
         return;
       }
@@ -248,79 +400,40 @@ class ImportResult {
         bloc: bloc,
         temporaryState: .removeAfterRelease,
       );
-    } else {
-      var placedElements = elements;
-      var placedAreas = areas;
-      if (position != null &&
-          viewportRotation != 0 &&
-          state != null &&
-          bloc != null) {
-        // Explicit-position imports already have their origin at the pointer.
-        final placement = const CameraTransform().withRotation(
-          viewportRotation,
-          position,
-        );
-        final renderers = elements
-            .map(Renderer<PadElement>.fromInstance)
-            .toList();
-        try {
-          if (renderers.any((renderer) => renderer is GenericTextRenderer)) {
-            await prepareImportedRenderers(
-              renderers,
-              state,
-              bloc.transformCubit,
-            );
-          }
-          placedElements = renderers
-              .map((renderer) => placeImportedElement(renderer, placement))
-              .toList();
-        } finally {
-          for (final renderer in renderers) {
-            renderer.dispose();
-          }
-        }
-        placedAreas = areas
-            .map((area) => placeImportedArea(area, placement))
-            .toList();
-        if (bloc.isClosed) return;
-      }
-      bloc
-        ?..add(
-          AreasCreated(
-            placedAreas
-                .map(
-                  (e) => AreaPreset(
-                    page: pageName ?? state?.pageName ?? '',
-                    area: e,
-                  ),
-                )
-                .toList(),
-          ),
-        )
-        ..add(
-          ElementsCreated(
-            placedElements,
-            assets: _importAssets,
-            pageName: pageName ?? state?.pageName,
-            layer: layer ?? state?.currentLayer,
-          ),
-        );
+      return;
     }
-    if (pages.isNotEmpty) {
-      bloc?.add(
-        PagesAdded(
-          pages
-              .map((e) => PageAddedDetails(page: e.$2, name: e.$1 ?? ''))
-              .toList(),
-        ),
+    var placedElements = elements;
+    CameraTransform? placement;
+    if (position != null &&
+        viewportRotation != 0 &&
+        (elements.isNotEmpty || areas.isNotEmpty)) {
+      // Explicit-position imports already have their origin at the pointer.
+      final transform = const CameraTransform().withRotation(
+        viewportRotation,
+        position,
       );
+      placement = transform;
+      final renderers = elements
+          .map(Renderer<PadElement>.fromInstance)
+          .toList();
+      try {
+        if (renderers.any((renderer) => renderer is GenericTextRenderer)) {
+          await prepareImportedRenderers(renderers, state, bloc.transformCubit);
+        }
+        placedElements = renderers
+            .map((renderer) => placeImportedElement(renderer, transform))
+            .toList();
+      } finally {
+        for (final renderer in renderers) {
+          renderer.dispose();
+        }
+      }
+      // A drop can explicitly target an offscreen page. Implicit imports
+      // belong to the page and layer active before renderer preparation.
+      if (bloc.isClosed || !context.mounted) return;
+      if (pageName == null && !service._isCurrentTarget(state)) return;
     }
-    for (final pack in packs) {
-      bloc?.add(PackAdded(pack));
-    }
-    for (final preset in exportPresets) {
-      bloc?.add(ExportPresetCreated(preset.name, preset.areas));
-    }
+    commit(state, placement, placedElements);
   }
 }
 
@@ -378,6 +491,24 @@ class ImportService(
         ?.toNamed();
   }
 
+  static AssetFileType? _fileType(String type) {
+    final normalizedType = type.toLowerCase();
+    return AssetFileType.values.firstWhereOrNull(
+      (element) =>
+          element.isMimeType(normalizedType) ||
+          element.getFileExtensions().contains(normalizedType) ||
+          element.name.toLowerCase() == normalizedType,
+    );
+  }
+
+  // PDFs supply their own pages. If imported as elements, export creates
+  // the first page when it places them. Existing notes and templates keep theirs.
+  static NoteData createImportDocument(String type, {String name = ''}) =>
+      DocumentDefaults.createDocument(
+        name: name,
+        createDefaultPage: _fileType(type) != AssetFileType.pdf,
+      );
+
   @useResult
   Future<ImportResult?> load({
     String type = '',
@@ -408,14 +539,7 @@ class ImportService(
     } else if (data is NoteFile) {
       bytes = data.data;
     }
-    if (type.isEmpty) type = 'note';
-    final normalizedType = type.toLowerCase();
-    final fileType = AssetFileType.values.firstWhereOrNull(
-      (element) =>
-          element.isMimeType(normalizedType) ||
-          element.getFileExtensions().contains(normalizedType) ||
-          element.name.toLowerCase() == normalizedType,
-    );
+    final fileType = type.isEmpty ? AssetFileType.note : _fileType(type);
     if (fileType == null) {
       await showDialog(
         context: context,
@@ -457,7 +581,7 @@ class ImportService(
     bool preserveEncrypted = false,
   }) async {
     final realDocument =
-        document ?? bloc?.state.data ?? DocumentDefaults.createDocument();
+        document ?? bloc?.state.data ?? createImportDocument(type.name);
     return switch (type) {
       .note || AssetFileType.textNote => importBfly(
         bytes,
@@ -552,6 +676,31 @@ class ImportService(
     );
   }
 
+  bool _isCurrentTarget(DocumentLoadSuccess target) {
+    if (!context.mounted || bloc?.isClosed != false) return false;
+    final current = _getState();
+    return current?.pageName == target.pageName &&
+        current?.currentLayer == target.currentLayer;
+  }
+
+  Future<void> pasteClipboard(
+    DocumentLoadSuccess target, {
+    Offset? position,
+    double viewportRotation = 0,
+  }) async {
+    if (!_isCurrentTarget(target)) return;
+    try {
+      final result = await importClipboard(target.data, position: position);
+      if (result == null || !_isCurrentTarget(target)) return;
+      await result.submit(
+        position: position,
+        viewportRotation: viewportRotation,
+      );
+    } catch (error, stackTrace) {
+      if (_isCurrentTarget(target)) await _showImportError(error, stackTrace);
+    }
+  }
+
   @useResult
   Future<ImportResult?> importClipboard(
     NoteData document, {
@@ -560,7 +709,9 @@ class ImportService(
   }) async {
     final clipboard = context.read<ClipboardManager>();
     final content = await clipboard.getContent(types: clipboardTypes);
-    if (content == null) return null;
+    if (content == null || !context.mounted || bloc?.isClosed == true) {
+      return null;
+    }
     return importContents(
       [(name: null, content: content)],
       document: document,
@@ -652,16 +803,47 @@ class ImportService(
     NoteData? document,
     bool advanced = true,
   }) async {
-    var pages = data.getPages();
-    var packs = data.getBundledPacks().toList();
     if (advanced) {
+      final pages = data.getPagesWithNames();
+      final packs = data.getBundledPacks().toList();
       final callback = await showDialog<NoteDialogCallback>(
         context: context,
         builder: (context) => NoteImportDialog(pages: pages, packs: packs),
       );
       if (callback == null) return null;
-      pages = callback.pages;
-      packs = callback.packs;
+      final omitted = [
+        for (final (_, id) in pages)
+          if (!callback.pageIds.contains(id)) id,
+      ];
+      final excluded = <String>{
+        for (final id in omitted) '$kPagesArchiveDirectory/$id.json',
+        for (final pack in packs)
+          if (!callback.packs.contains(pack))
+            '$kPacksArchiveDirectory/$pack.bfly',
+      };
+      if (omitted.isNotEmpty) {
+        // A preview or an image used only on an omitted page must not be
+        // copied into the destination along with the selected pages.
+        excluded.add(kThumbnailArchiveFile);
+        final assets = data.getValidAssets().toSet();
+        if (assets.isNotEmpty) {
+          // Keep unrelated files stored in the document's asset library.
+          assets.retainAll(
+            omitted.expand(
+              (id) => data.getPage(id)?.sources ?? const <String>{},
+            ),
+          );
+          for (final id in callback.pageIds) {
+            final page = data.getPage(id);
+            if (page != null) assets.removeAll(page.sources);
+          }
+          for (final tool in data.getInfo()?.tools ?? const <Tool>[]) {
+            assets.removeAll(tool.sources);
+          }
+          excluded.addAll(assets);
+        }
+      }
+      if (excluded.isNotEmpty) data = data.removeAssets(excluded);
     }
     return ImportResult.ready(service: this, document: data);
   }
@@ -698,7 +880,7 @@ class ImportService(
         .map((e) => e.copyWith(id: createUniqueId()))
         .map((e) => Renderer.fromInstance(e))
         .toList();
-    final transformCubit = TransformCubit(1, position);
+    final transformCubit = TransformCubit(1, position: firstPos);
     final assetService = AssetService();
     await Future.wait(
       renderers.map(
@@ -735,9 +917,8 @@ class ImportService(
       builder: (context) =>
           TemplateImportConfirmationDialog(template: metadata),
     );
-    if (context.mounted && result == true) {
-      templateSystem.createFile(template.name ?? '', template);
-    }
+    if (!context.mounted || result != true) return _handled();
+    await templateSystem.createFile(template.name ?? '', template);
     return ImportResult(service: this, document: template.createDocument());
   }
 
@@ -801,36 +982,39 @@ class ImportService(
     if (results.length <= 1) return results.firstOrNull;
 
     final elements = <PadElement>[];
-    final areas = <Area>[];
+    final layout = _ImportLayout();
     var y = 0.0;
     for (final result in results) {
-      final renderers = result.elements.map(Renderer.fromInstance).toList();
-      final bounds = [
-        ...renderers.map((e) => e.rect).nonNulls,
-        ...result.areas.map((e) => e.rect),
-      ].fold<Rect?>(null, (rect, next) => rect?.expandToInclude(next) ?? next);
-      final offset = Offset(0, y);
-      elements.addAll(
-        renderers.map(
-          (e) => e.transform(position: offset)?.element ?? e.element,
-        ),
-      );
-      areas.addAll(
-        result.areas.map(
-          (e) => e.copyWith(position: e.position + offset.toPoint()),
-        ),
-      );
+      final placement = CameraTransform(1, Offset(0, y));
+      Rect? bounds;
+      void include(Rect rect) => bounds = bounds?.expandToInclude(rect) ?? rect;
+      for (final area in result.areas) {
+        include(area.rect);
+      }
+      for (final element in result.elements) {
+        final renderer = Renderer<PadElement>.fromInstance(element);
+        try {
+          if (renderer case final GenericTextRenderer text) {
+            text.layoutText(document);
+          }
+          if (renderer.rect case final rect?) include(rect);
+          elements.add(placeImportedElement(renderer, placement));
+        } finally {
+          renderer.dispose();
+        }
+      }
+      layout.append(result, placement);
       y += bounds?.height ?? 0;
     }
     return ImportResult(
       service: this,
       document: document,
       elements: elements,
-      areas: areas,
+      areas: layout.areas,
       assets: {for (final result in results) ...result.assets},
-      pages: results.expand((e) => e.pages).toList(),
+      pages: layout.pages,
       packs: results.expand((e) => e.packs).toList(),
-      exportPresets: results.expand((e) => e.exportPresets).toList(),
+      exportPresets: layout.presets,
       choosePosition: results.any((e) => e.choosePosition),
     );
   }
@@ -1337,7 +1521,8 @@ class ImportService(
       final state = bloc?.state;
       final backgrounds = state is DocumentLoadSuccess
           ? state.page.backgrounds
-          : (document.getPage()?.backgrounds ?? const <Background>[]);
+          : (document.getFirstPage() ?? DocumentDefaults.createPage())
+                .backgrounds;
       final pdfSource = spreadToPages
           ? document.importPdf(bytes).$2
           : '$kAssetScheme://${createUniqueId()}';
@@ -1377,23 +1562,19 @@ class ImportService(
                 backgrounds: backgrounds,
               ),
             ));
-            exportPresetAreas.add(
-              AreaPreset(name: createAreas ? pageName : '', page: pageName),
-            );
           } else {
             selectedElements.add(element);
-            areas.add(area);
-            exportPresetAreas.add(
-              AreaPreset(
-                name: pageName,
-                page:
-                    (state as DocumentLoadSuccess?)?.pageName ??
-                    document.getPages(true).firstOrNull ??
-                    '',
-              ),
-            );
+            if (createAreas) areas.add(area);
             y += height;
           }
+          // Without a named area, store the PDF bounds in the preset itself.
+          exportPresetAreas.add(
+            AreaPreset(
+              name: pageName,
+              page: spreadToPages ? pageName : '',
+              area: createAreas ? null : area,
+            ),
+          );
         } catch (e, stackTrace) {
           showDialog(
             context: context,
@@ -1506,7 +1687,7 @@ class ImportService(
           document,
         );
         await fileSystem.createFile(
-          p.join(path ?? '', sanitizeExportFileName(document.name)),
+          p.join(path ?? '', '${sanitizeExportFileName(document.name)}.bfly'),
           document.toFile(),
         );
       }
@@ -1553,7 +1734,12 @@ class ImportService(
       fileSystem ??= getDocumentSystem();
       final files = archive
           .where(
-            (file) => file.isFile && file.name.toLowerCase().endsWith('.bfly'),
+            (file) =>
+                file.isFile &&
+                (AssetFileTypeHelper.fromFileExtension(
+                      p.posix.extension(file.name),
+                    )?.isNote() ??
+                    false),
           )
           .toList();
       if (files.isEmpty) return false;
@@ -1606,15 +1792,17 @@ class ImportService(
       for (final file in files) {
         final bytes = archive.findFile(file.name)!.readBytes();
         if (bytes == null) continue;
-        final noteFile = await (await importBfly(
+        final result = await importBfly(
           bytes,
           advanced: false,
           preserveEncrypted: true,
-        ))?.exportFile();
-        if (noteFile != null) {
+        );
+        if (result != null) {
+          // A whole-file restore must preserve the original encoding and
+          // unknown fields. The destination applies connection encryption.
           await fileSystem.createFile(
             p.join(path ?? '', file.name.replaceAll('\\', '/')),
-            noteFile,
+            NoteFile(bytes),
           );
         }
       }

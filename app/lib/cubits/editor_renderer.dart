@@ -87,33 +87,6 @@ class _RendererRepaint extends ChangeNotifier {
   void refresh() => notifyListeners();
 }
 
-ByteData _cropOversizedPng(ByteData png, ui.Image image) {
-  if (png.lengthInBytes < 24 ||
-      (png.getUint32(16) <= image.width && png.getUint32(20) <= image.height)) {
-    return png;
-  }
-
-  // Chromium can encode at the browser canvas size, leaving the requested
-  // image in the top-left corner.
-  final decoded = img.decodePng(Uint8List.sublistView(png));
-  if (decoded == null ||
-      decoded.width < image.width ||
-      decoded.height < image.height) {
-    return png;
-  }
-  return ByteData.sublistView(
-    img.encodePng(
-      img.copyCrop(
-        decoded,
-        x: 0,
-        y: 0,
-        width: image.width,
-        height: image.height,
-      ),
-    ),
-  );
-}
-
 class RendererCubit(
   final SettingsCubit settingsCubit, [
   super.initial = const RendererRuntimeState(),
@@ -364,7 +337,8 @@ class RendererCubit(
   }
 
   bool rectContains(Rect outer, Rect inner) {
-    const tolerance = precisionErrorTolerance;
+    final tolerance =
+        precisionErrorTolerance / max(1, state.cameraViewport.scale);
     return outer.left <= inner.left + tolerance &&
         outer.top <= inner.top + tolerance &&
         outer.right >= inner.right - tolerance &&
@@ -404,7 +378,13 @@ class RendererCubit(
         Offset.zero & size,
       );
       final cache = viewport.toRect();
-      if (!rectContains(cache, screen) &&
+      // A tiny detail can be entirely inside the cache but smaller than a
+      // single raster pixel. Repaint the vectors as the user zooms into it.
+      final zoomChanged =
+          controller.transformCubit.infiniteZoom &&
+          viewport.scale != controller.transformCubit.state.size;
+      final exposesContent =
+          !rectContains(cache, screen) &&
           visible.any((renderer) {
             if (_indexedUnbaked!.contains(renderer) ||
                 viewport.invisibleLayers.contains(renderer.layer) ||
@@ -413,7 +393,8 @@ class RendererCubit(
             }
             final exposed = (renderer.expandedRect ?? screen).intersect(screen);
             return !exposed.isEmpty && !rectContains(cache, exposed);
-          })) {
+          });
+      if (zoomChanged || exposesContent) {
         await unbake(controller, docState, unbakedElements: _indexedRenderers);
         if (!controller.isClosed && !bloc.isClosed) bloc.delayedBake();
         return;
@@ -530,7 +511,7 @@ class RendererCubit(
 
   Future<void> bake(
     EditorController controller,
-    DocumentLoaded blocState, {
+    DocumentLoaded requestedState, {
     Size? viewportSize,
     double? pixelRatio,
     bool reset = false,
@@ -540,6 +521,9 @@ class RendererCubit(
     final transformCubit = controller.transformCubit;
     final settingsCubit = controller.settingsCubit;
     if (controller.isClosed) return;
+    // A delayed or queued bake can outlive a layer visibility change.
+    // Read the document and viewport together after acquiring the lock.
+    final blocState = controller.activeDocumentState ?? requestedState;
     var cameraViewport = rendererCubit.state.cameraViewport;
     final startTransform = transformCubit.state;
     var startViewport = cameraViewport;
@@ -917,6 +901,11 @@ class RendererCubit(
             rendererStates: const {},
           );
 
+    final hiddenLayers =
+        invisibleLayers ??
+        docState?.invisibleLayers ??
+        viewport.invisibleLayers;
+
     Future<ui.Image> rasterize() async {
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(
@@ -928,7 +917,7 @@ class RendererCubit(
         page,
         info,
         renderBackground: options.renderBackground,
-        invisibleLayers: invisibleLayers,
+        invisibleLayers: hiddenLayers,
         cameraViewport: viewport,
         transform: transform,
       ).paint(canvas, exportSize);
@@ -955,7 +944,10 @@ class RendererCubit(
           Offset.zero & exportSize,
         );
         for (final renderer in viewport.unbakedElements) {
-          if (!renderer.isVisible(exportRect)) continue;
+          if (hiddenLayers.contains(renderer.layer) ||
+              !renderer.isVisible(exportRect)) {
+            continue;
+          }
           visibleRenderers.add(renderer);
           final wasInitialized = rendererCubit.initializedElements.contains(
             renderer,
@@ -1068,24 +1060,14 @@ class RendererCubit(
     }
   }
 
-  static Future<ByteData?> encodePng(
-    ui.Image image, {
-    @visibleForTesting
-    Future<ByteData?> Function(ui.Image image)? imageToByteData,
-  }) async {
-    final png =
-        await (imageToByteData?.call(image) ??
-            image.toByteData(format: ui.ImageByteFormat.png));
-    return png == null ? null : _cropOversizedPng(png, image);
-  }
-
-  XmlDocument renderSVG(
+  Future<XmlDocument> renderSVG(
     NoteData document,
     DocumentPage page,
     SvgExportOptions options, {
+    required AssetService assetService,
     Set<String>? invisibleLayers,
     CameraViewport? cameraViewport,
-  }) {
+  }) async {
     final rendererCubit = this;
     final xml = XmlDocument();
     final exportSize = _exportSize(options);
@@ -1110,12 +1092,14 @@ class RendererCubit(
     final firstCameraChild = svg.children.length;
 
     final transform = _exportTransform(options, pixelRatio: 1);
+    final context = SvgRenderContext(assetService, transform, exportSize);
     final rect = transform.localToGlobalRect(Offset.zero & exportSize);
     if (options.renderBackground) {
       for (final e
           in (cameraViewport ?? rendererCubit.state.cameraViewport)
               .backgrounds) {
-        e.buildSvg(xml, document, page, rect);
+        final rendering = e.buildSvg(xml, document, page, rect, context);
+        if (rendering is Future<void>) await rendering;
       }
     }
     for (var e in cameraViewport?.unbakedElements ?? rendererCubit.renderers) {
@@ -1123,10 +1107,14 @@ class RendererCubit(
         continue;
       }
       final firstChild = svg.children.length;
-      // Visibility is handled against the transformed viewport above. Passing
-      // the largest rect prevents individual renderers from rejecting rotated
-      // elements whose untransformed bounds sit just outside the viewport.
-      e.buildSvg(xml, document, page, Rect.largest);
+      final rendering = e.buildSvg(
+        xml,
+        document,
+        page,
+        e.localViewport(rect),
+        context,
+      );
+      if (rendering is Future<void>) await rendering;
       final center = e.rect?.center;
       if (center != null && (e.rotation != 0 || e.shear != 0)) {
         final elementTransform = StringBuffer(
@@ -1284,7 +1272,6 @@ class RendererCubit(
     bool reset = false,
   }) async {
     final rendererCubit = this;
-    rendererCubit._invalidateSpatialIndex();
     final transformCubit = controller.transformCubit;
     if (docState is! DocumentLoaded) return;
     final document = docState.data;
@@ -1298,8 +1285,8 @@ class RendererCubit(
       }
       existing = [];
     }
+    // Visibility toggles reuse these renderers without reloading the page.
     final elements = page.layers
-        .where((e) => !docState.invisibleLayers.contains(e.id))
         .expand((l) => l.content.map((e) => (e, l.id)))
         .toList();
 
@@ -1351,6 +1338,8 @@ class RendererCubit(
       visibleElements: visibleElements,
       backgrounds: backgrounds,
     );
+    // Camera updates can index the previous page while setup is awaiting assets.
+    rendererCubit._invalidateSpatialIndex();
     rendererCubit.setViewport(newViewport);
     await rendererCubit.updateOnVisible(controller, newViewport, docState);
     controller.saveCubit.setSaveState(

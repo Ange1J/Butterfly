@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:butterfly/cubits/transform.dart';
+import 'package:butterfly/helpers/page.dart';
 import 'package:butterfly_api/butterfly_api.dart';
 import 'package:butterfly/services/document_state.dart';
 import 'package:butterfly/views/navigator/view.dart';
@@ -9,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 class EditorSessionCubit({
-  required final DocumentStateService service,
+  required var DocumentStateService _service,
   required final TransformCubit _transformCubit,
   required PersistedDocumentState initialState,
   String? pathKey,
@@ -31,6 +32,7 @@ class EditorSessionCubit({
     PersistedDocumentState state,
     bool persistentChanged,
     PersistedDocumentState? previousState,
+    DocumentStateService previousService,
   })?
   _pendingSave;
   var _dirty = false;
@@ -52,16 +54,15 @@ class EditorSessionCubit({
         restored?.pageName != null && pages.contains(restored!.pageName)
         ? restored.pageName
         : fallbackPageName;
-    final layers = page.layers.map((e) => e.id).nonNulls.toSet();
-    final currentLayer =
-        restored?.layers.currentLayer != null &&
-            restored!.layers.currentLayer.isNotEmpty &&
-            layers.contains(restored.layers.currentLayer)
-        ? restored.layers.currentLayer
-        : page.layers.lastOrNull?.id ?? '';
-    final invisibleLayers =
-        restored?.layers.invisibleLayers.where(layers.contains).toSet() ??
-        const <String>{};
+    // Visibility belongs to the whole document, including pages that have
+    // not been decoded yet. Only the drawing target is local to this page.
+    final layers = restored?.layers ?? const PersistedLayerState();
+    final currentLayer = page.drawingLayer(
+      layers.invisibleLayers,
+      preferred:
+          layers.pageLayers[pageName] ??
+          (restored?.pageName == pageName ? layers.currentLayer : null),
+    );
     return (restored ?? PersistedDocumentState(locks: fallbackLocks)).copyWith(
       pathKey: pathKey,
       contentHash: contentHash,
@@ -80,9 +81,13 @@ class EditorSessionCubit({
               const <MapEntry<String, PersistedCameraState>>[],
         ),
       },
-      layers: (restored?.layers ?? const PersistedLayerState()).copyWith(
+      layers: layers.copyWith(
         currentLayer: currentLayer,
-        invisibleLayers: invisibleLayers,
+        pageLayers: {
+          for (final entry in layers.pageLayers.entries)
+            if (pages.contains(entry.key)) entry.key: entry.value,
+          ?pageName: currentLayer,
+        },
       ),
       updatedAt: restored?.updatedAt,
       autoThumbnail: restored?.autoThumbnail ?? isCreating,
@@ -144,15 +149,23 @@ class EditorSessionCubit({
     _dirty = true;
   }
 
+  PersistedCameraState cameraForPage(String pageName) => _service.persistCamera
+      ? state.pageCameras[pageName] ?? const PersistedCameraState()
+      : const PersistedCameraState();
+
   void updatePage(String pageName) {
     if (state.pageName == pageName) return;
     _onTransformChanged(_transformCubit.state);
-    final camera = service.persistCamera
-        ? state.pageCameras[pageName] ?? const PersistedCameraState()
-        : const PersistedCameraState();
+    final camera = cameraForPage(pageName);
+    final layers = state.layers;
     emit(
       state.copyWith(
         pageName: pageName,
+        layers: layers.copyWith(
+          currentLayer: _service.persistLayers
+              ? layers.pageLayers[pageName] ?? ''
+              : '',
+        ),
         camera: camera,
         pageCameras: {
           ...state.pageCameras,
@@ -170,20 +183,31 @@ class EditorSessionCubit({
 
   void renamePages(Map<String, String> names) {
     _onTransformChanged(_transformCubit.state);
+    Map<String, T> rename<T>(Map<String, T> values) => {
+      for (final entry in values.entries)
+        names[entry.key] ?? entry.key: entry.value,
+    };
     emit(
       state.copyWith(
         pageName: names[state.pageName] ?? state.pageName,
-        pageCameras: {
-          for (final entry in state.pageCameras.entries)
-            names[entry.key] ?? entry.key: entry.value,
-        },
+        pageCameras: rename(state.pageCameras),
+        layers: state.layers.copyWith(
+          pageLayers: rename(state.layers.pageLayers),
+        ),
       ),
     );
     _dirty = true;
   }
 
   void removePage(String pageName) {
-    emit(state.copyWith(pageCameras: {...state.pageCameras}..remove(pageName)));
+    emit(
+      state.copyWith(
+        pageCameras: {...state.pageCameras}..remove(pageName),
+        layers: state.layers.copyWith(
+          pageLayers: {...state.layers.pageLayers}..remove(pageName),
+        ),
+      ),
+    );
     _dirty = true;
   }
 
@@ -223,6 +247,9 @@ class EditorSessionCubit({
     final next = state.copyWith(
       layers: state.layers.copyWith(
         currentLayer: currentLayer ?? state.layers.currentLayer,
+        pageLayers: currentLayer != null && state.pageName != null
+            ? {...state.layers.pageLayers, state.pageName!: currentLayer}
+            : state.layers.pageLayers,
         currentCollection: currentCollection ?? state.layers.currentCollection,
         invisibleLayers: invisibleLayers ?? state.layers.invisibleLayers,
       ),
@@ -252,6 +279,27 @@ class EditorSessionCubit({
     });
   }
 
+  void changeLocation({
+    String? pathKey,
+    String? contentHash,
+    DocumentStateService? destination,
+    bool duplicate = false,
+  }) {
+    final next = state.copyWith(
+      pathKey: pathKey,
+      contentHash: contentHash ?? state.contentHash,
+    );
+    _pendingSave = (
+      state: next,
+      previousState: duplicate ? null : state,
+      previousService: _service,
+      persistentChanged: true,
+    );
+    _service = destination ?? _service;
+    _dirty = true;
+    emit(next);
+  }
+
   Future<void> saveNow({String? pathKey, String? contentHash}) async {
     _onTransformChanged(_transformCubit.state);
     final persistentChanged = _dirty;
@@ -261,6 +309,7 @@ class EditorSessionCubit({
     final contentChanged =
         contentHash != null && contentHash != state.contentHash;
     if (!pathChanged && !contentChanged && !persistentChanged) {
+      await _saveFuture;
       return;
     }
 
@@ -269,12 +318,14 @@ class EditorSessionCubit({
       contentHash: contentHash ?? state.contentHash,
       updatedAt: DateTime.now().toUtc(),
     );
-    final previousState = state;
+    final pending = _pendingSave;
+    final previousState = pending == null ? state : pending.previousState;
     _dirty = false;
     emit(next);
     _pendingSave = (
       state: next,
       previousState: previousState,
+      previousService: pending?.previousService ?? _service,
       persistentChanged:
           persistentChanged || (_pendingSave?.persistentChanged ?? false),
     );
@@ -287,23 +338,43 @@ class EditorSessionCubit({
       while (_pendingSave != null) {
         final pending = _pendingSave!;
         final next = pending.state;
-        final previousState = pending.previousState;
+        final destination = _service;
+        final moved = !destination.fileSystem.sharesStorageWith(
+          pending.previousService.fileSystem,
+        );
+        final previous = pending.previousState;
+        final previousHash = previous?.contentHash;
+        final previousKey = previousHash == null
+            ? null
+            : documentStateContentKey(previousHash);
         _pendingSave = null;
 
         try {
-          await service.save(
+          await destination.save(
             next,
             contentKey: next.contentHash == null
                 ? null
                 : documentStateContentKey(next.contentHash!),
             pathKey: next.pathKey,
-            previousContentKey: previousState?.contentHash == null
-                ? null
-                : documentStateContentKey(previousState!.contentHash!),
-            previousPathKey: previousState?.pathKey,
+            previousContentKey: moved ? null : previousKey,
+            previousPathKey: moved ? null : previous?.pathKey,
             persistentChanged: pending.persistentChanged,
           );
+          // Old keys belong to the source even when both servers use the
+          // same relative path. A copy has no source records to remove.
+          if (moved && previous != null) {
+            await pending.previousService.save(
+              previous,
+              previousContentKey: previousKey,
+              previousPathKey: previous.pathKey,
+              persistentChanged: true,
+            );
+          }
         } catch (e, stackTrace) {
+          // Retain the original keys for a retry, even if another edit or
+          // rename arrived during the failed write. saveNow uses the latest state.
+          if (_service == destination) _pendingSave = pending;
+          _dirty = true;
           debugPrintStack(
             label: 'Error saving document state',
             stackTrace: stackTrace,

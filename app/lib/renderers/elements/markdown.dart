@@ -281,9 +281,10 @@ class MarkdownRenderer extends GenericTextRenderer<MarkdownElement> {
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) {
     _updateTableRectWidth();
-    super.buildSvg(xml, document, page, viewportRect);
+    super.buildSvg(xml, document, page, viewportRect, export);
     if (context != null) return;
     final svg = xml.getElement('svg');
     if (svg == null) return;
@@ -296,7 +297,7 @@ class MarkdownRenderer extends GenericTextRenderer<MarkdownElement> {
         border: TableBorderProperty(width: scale, color: element.foreground),
       );
       final renderer = TableRenderer(tableElement);
-      renderer.buildSvg(xml, document, page, viewportRect);
+      renderer.buildSvg(xml, document, page, viewportRect, export);
       for (var row = 0; row < layout.table.rows.length; row++) {
         for (var column = 0; column < layout.table.rows[row].length; column++) {
           final bounds = renderer.cellRect(row, column).deflate(4 * scale);

@@ -8,6 +8,7 @@ class EditableListTile extends StatefulWidget {
   final String? initialValue;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSaved;
+  final FormFieldValidator<String>? validator;
   final bool showEditIcon, selected;
   final List<Widget>? actions;
   final Widget? leading, subtitle;
@@ -23,6 +24,7 @@ class EditableListTile extends StatefulWidget {
     this.initialValue,
     this.onChanged,
     required this.onSaved,
+    this.validator,
     this.showEditIcon = true,
     this.selected = false,
     this.actions,
@@ -56,6 +58,21 @@ class _EditableListTileState extends State<EditableListTile> {
   }
 
   @override
+  void didUpdateWidget(EditableListTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller != null) return;
+    if (oldWidget.controller != null) {
+      _internalController ??= TextEditingController();
+      _internalController!.value = oldWidget.controller!.value;
+    }
+    if (!_isEditing &&
+        (oldWidget.controller != null ||
+            oldWidget.initialValue != widget.initialValue)) {
+      _controller.text = widget.initialValue ?? '';
+    }
+  }
+
+  @override
   void dispose() {
     super.dispose();
     _focusNode.dispose();
@@ -64,7 +81,15 @@ class _EditableListTileState extends State<EditableListTile> {
 
   void _saveAndClose([String? value]) {
     if (!_isEditing) return;
-    widget.onSaved?.call(value ?? _controller.text);
+    final text = value ?? _controller.text;
+    final error = widget.validator?.call(text);
+    if (error == null) {
+      widget.onSaved?.call(text);
+    } else {
+      _controller.text = widget.initialValue ?? '';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
     setState(() {
       _isEditing = false;
     });

@@ -81,7 +81,8 @@ class _AddDialogState extends State<AddDialog> {
     }
 
     final fileSystem = context.read<ButterflyFileSystem>();
-    final packs = await fileSystem.getCoreAndUserPacks();
+    final storage = context.read<SettingsCubit>().state.getDefaultRemote();
+    final packs = await fileSystem.getCoreAndUserPacks(storage);
     for (final pack in packs) {
       addPack(pack.$2, pack.$1);
     }
@@ -478,10 +479,12 @@ class _AddDialogState extends State<AddDialog> {
     if (search.isEmpty) return true;
 
     final tool = preset.item;
+    final type = tool.getLocalizedName(context);
+    final caption = tool.getLocalizedCaption(context);
     return preset.key.toLowerCase().contains(search) ||
         tool.getDisplay(context).toLowerCase().contains(search) ||
-        tool.getLocalizedName(context).toLowerCase().contains(search) ||
-        tool.getLocalizedCaption(context).toLowerCase().contains(search);
+        '$caption $type'.toLowerCase().contains(search) ||
+        '$type $caption'.toLowerCase().contains(search);
   }
 
   Widget _buildEmptyState(BuildContext context) {

@@ -11,8 +11,21 @@ import 'package:lw_file_system/lw_file_system.dart';
 
 class MockSettingsCubit extends Mock implements SettingsCubit {}
 
+// WebDAV checks the destination name before writing a new file or moving one.
+class FailingNameCheckFileSystem extends MockFileSystem {
+  bool rejectNames = false;
+
+  @override
+  Future<bool> hasAsset(String path) async {
+    if (rejectNames) {
+      throw const NetworkException('Access denied', type: .authentication);
+    }
+    return super.hasAsset(path);
+  }
+}
+
 class MockButterflyFileSystem implements ButterflyFileSystem {
-  final DocumentFileSystem _documentFileSystem = buildMockDocumentFileSystem();
+  final DocumentFileSystem _documentFileSystem;
   final TemplateFileSystem _templateFileSystem = buildMockTemplateFileSystem();
   final PackFileSystem _packFileSystem = buildMockPackFileSystem();
   final DocumentStateFileSystem _documentStateFileSystem =
@@ -20,8 +33,18 @@ class MockButterflyFileSystem implements ButterflyFileSystem {
   final DirectoryFileSystem _backupFileSystem = MockFileSystem();
   final SettingsCubit _settingsCubit;
 
-  MockButterflyFileSystem({SettingsCubit? settingsCubit})
-    : _settingsCubit = settingsCubit ?? MockSettingsCubit();
+  MockButterflyFileSystem({
+    SettingsCubit? settingsCubit,
+    MockFileSystem? documents,
+  }) : _settingsCubit = settingsCubit ?? MockSettingsCubit(),
+       _documentFileSystem = documents == null
+           ? buildMockDocumentFileSystem()
+           : TypedDirectoryFileSystem<NoteFile>.raw(
+               documents,
+               onEncode: encodeNoteFile,
+               onDecode: decodeNoteFile,
+               config: documents.config,
+             );
 
   @override
   Map<String, DocumentFileSystem> buildAllDocumentSystems({
@@ -132,6 +155,14 @@ class MockButterflyFileSystem implements ButterflyFileSystem {
   }
 
   @override
+  Future<List<FileSystemFile<NoteData>>> getUserPacksForSystem(
+    PackFileSystem system,
+  ) async {
+    await system.initialize();
+    return system.getFiles();
+  }
+
+  @override
   Future<List<FileSystemFile<NoteData>>> getDefaultUserPacks() async {
     final system = buildDefaultPackSystem();
     await system.initialize();
@@ -227,15 +258,30 @@ class MockButterflyFileSystem implements ButterflyFileSystem {
   void notifyDocumentClosed() => _documentClosed.add(null);
 
   @override
-  Future<void> updatePack(PackAssetLocation location, NoteData newPack) async {
-    final system = buildPackSystem();
+  Future<NoteData?> updatePack(
+    PackAssetLocation location,
+    NoteData? Function(NoteData existing) edit, {
+    PackFileSystem? system,
+  }) async {
+    system ??= buildDefaultPackSystem();
     await system.initialize();
     final existing = await system.getFile(location.namespace);
+    final current = location.namespace == kCorePackFileName
+        ? NoteData(
+            existing?.archive ?? Archive(),
+            parent: await DocumentDefaults.getCorePack(),
+          )
+        : existing;
+    if (current == null) return null;
+    final updated = edit(current);
+    if (updated == null) return null;
     if (existing == null) {
-      await system.createFile(location.namespace, newPack);
-      return;
+      await system.createFile(location.namespace, updated);
+    } else {
+      await system.updateFile(location.namespace, updated);
     }
-    await system.updateFile(location.namespace, newPack);
+    invalidateToolPresets();
+    return updated;
   }
 }
 

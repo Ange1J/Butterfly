@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -9,6 +10,7 @@ import 'package:butterfly/api/open.dart';
 import 'package:butterfly/bloc/document_bloc.dart';
 import 'package:butterfly/cubits/editor_controller.dart';
 import 'package:butterfly/cubits/settings.dart';
+import 'package:butterfly/cubits/transform.dart';
 import 'package:butterfly/dialogs/display_calibration.dart';
 import 'package:butterfly/dialogs/file_system/move.dart';
 import 'package:butterfly/dialogs/import/add.dart';
@@ -296,6 +298,34 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Add tool finds the combined spacer caption and type', (
+    tester,
+  ) async {
+    await openEditor(tester);
+    await tester.scrollUntilVisible(
+      find.byKey(const ObjectKey('add-button')),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(EditToolbar),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.byTooltip('Add'));
+    await pumpUntil(
+      tester,
+      () => find.widgetWithText(BoxTile, 'Import').evaluate().isNotEmpty,
+      'Add dialog presets',
+    );
+    await tester.pumpAndSettle();
+    final search = find.descendant(
+      of: find.byType(AddDialog),
+      matching: find.byType(SearchBar),
+    );
+    await tester.enterText(search, 'Horizontal Spacer');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(BoxTile, 'Horizontal'), findsWidgets);
+  });
 
   testWidgets('floating editor flag updates the canvas layout live', (
     tester,
@@ -1330,6 +1360,191 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  Future<void> wheel(WidgetTester tester, double distance) =>
+      tester.sendEventToBinding(
+        PointerScrollEvent(
+          kind: PointerDeviceKind.mouse,
+          position:
+              tester.getCenter(find.byType(MainViewViewport)) +
+              const Offset(60, 35),
+          scrollDelta: Offset(0, distance),
+        ),
+      );
+
+  testWidgets('smooth wheel zoom overlaps steps and anchors the cursor', (
+    tester,
+  ) async {
+    when(() => settingsCubit.state).thenReturn(
+      const ButterflySettings(
+        defaultTemplate: 'default',
+        flags: ['smoothNavigation', 'infiniteZoom'],
+      ),
+    );
+    final camera = (await openEditor(tester)).transformCubit;
+    final cursor =
+        tester.getSize(find.byType(MainViewViewport)).center(Offset.zero) +
+        const Offset(60, 35);
+    camera.teleport(const Offset(20, 40), 1e6, pi / 6);
+    final anchor = camera.state.localToGlobal(cursor);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await wheel(tester, -100);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(camera.state.size, inExclusiveRange(1.05e6, 1e6 * exp(.5)));
+    await wheel(tester, -100);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(camera.state.size, closeTo(1e6 * e, .001));
+    expect(
+      (camera.state.globalToLocal(anchor) - cursor).distance,
+      lessThan(.001),
+    );
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('smooth wheel pans and stops as soon as drawing starts', (
+    tester,
+  ) async {
+    when(() => settingsCubit.state).thenReturn(
+      const ButterflySettings(
+        defaultTemplate: 'default',
+        flags: ['smoothNavigation'],
+      ),
+    );
+    final camera = (await openEditor(tester)).transformCubit;
+    final start = camera.state.position;
+    await wheel(tester, 100);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(camera.state.position.dy - start.dy, inExclusiveRange(10, 30));
+    await tester.pumpAndSettle();
+    expect(camera.state.position.dy - start.dy, closeTo(100, 1e-6));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await wheel(tester, 80);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final stopped = camera.state;
+    expect(stopped.position.dx - start.dx, inExclusiveRange(0, 80));
+    final pointer = await tester.startGesture(
+      tester.getCenter(find.byType(MainViewViewport)),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(camera.state, stopped);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('wheel stays immediate without smooth navigation', (
+    tester,
+  ) async {
+    final camera = (await openEditor(tester)).transformCubit;
+    final start = camera.state;
+    await wheel(tester, 80);
+    expect(camera.state.position, start.position + const Offset(0, 80));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await wheel(tester, -100);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(camera.state.size, 1.5);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('infinite zoom keeps new pen strokes the same width on screen', (
+    tester,
+  ) async {
+    when(() => settingsCubit.state).thenReturn(
+      const ButterflySettings(
+        defaultTemplate: 'default',
+        flags: ['infiniteZoom'],
+      ),
+    );
+    final editor = await openEditor(tester);
+    final bloc = observer.lastDocumentBloc!;
+    await editor.toolCubit.changeTool(editor, bloc, index: 1, allowBake: false);
+    await tester.pumpAndSettle();
+    final viewport = find.byType(MainViewViewport);
+    final center = tester.getCenter(viewport);
+    final cursor = tester.getSize(viewport).center(Offset.zero);
+    const zooms = [1.0, kMaxInfiniteZoom, kMinInfiniteZoom];
+    for (final zoom in zooms) {
+      editor.transformCubit.size(zoom, cursor);
+      await tester.pumpAndSettle();
+      final stroke = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await stroke.moveBy(const Offset(50, 30));
+      await stroke.up();
+      await tester.pumpAndSettle();
+    }
+    final strokes = (bloc.state as DocumentLoadSuccess).page.content
+        .whereType<PenElement>();
+    expect(strokes.map((e) => e.zoom), zooms);
+    for (final stroke in strokes) {
+      expect(
+        stroke.property.strokeWidth * stroke.zoom!,
+        closeTo(strokes.first.property.strokeWidth, 1e-6),
+      );
+      expect(
+        (stroke.points.last.x - stroke.points.first.x) * stroke.zoom!,
+        closeTo(50, stroke.zoom == kMaxInfiniteZoom ? .1 : .001),
+      );
+    }
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('infinite zoom keeps the slider, input and shortcuts in sync', (
+    tester,
+  ) async {
+    when(() => settingsCubit.state).thenReturn(
+      const ButterflySettings(
+        defaultTemplate: 'default',
+        flags: ['infiniteZoom'],
+        zoomStep: .1,
+      ),
+    );
+    final camera = (await openEditor(tester)).transformCubit;
+    final slider = tester.widget<Slider>(
+      find.descendant(
+        of: find.byKey(const ValueKey('camera-zoom')),
+        matching: find.byType(Slider),
+      ),
+    );
+    slider.onChanged!((slider.min + slider.max) / 2);
+    await tester.pumpAndSettle();
+    expect(
+      camera.state.size,
+      closeTo(sqrt(kMinInfiniteZoom * kMaxInfiniteZoom), 1e-6),
+    );
+    slider.onChanged!(slider.min);
+    await tester.pumpAndSettle();
+    expect(camera.state.size, kMinInfiniteZoom);
+    expect(
+      tester.widget<TextField>(cameraField('Zoom')).controller!.text,
+      '0.000001',
+    );
+    await tester.tap(cameraButton('Zoom in'));
+    await tester.pumpAndSettle();
+    expect(camera.state.size, closeTo(kMinInfiniteZoom * 1.1, 1e-15));
+
+    await tester.enterText(cameraField('Zoom'), '100000');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(camera.state.size, 1000);
+    Actions.invoke(
+      tester.element(find.byType(ZoomView)),
+      const ZoomIntent(reverse: true),
+    );
+    await tester.pumpAndSettle();
+    expect(camera.state.size, closeTo(1000 / 1.1, 1e-9));
+    await tester.tap(cameraButton('Zoom in'));
+    await tester.pumpAndSettle();
+    expect(camera.state.size, closeTo(1000, 1e-9));
+  });
+
   testWidgets('calibrated 100% preserves A4 sizing and the camera at DPR 2', (
     tester,
   ) async {
@@ -2293,6 +2508,89 @@ void main() {
     expect(note.getPage(note.getPages(true).single)?.content, hasLength(1));
   });
 
+  for (final brokenPage in [true, false]) {
+    testWidgets(
+      'unreadable ${brokenPage ? "page" : "info"} never opens an empty editor',
+      (tester) async {
+        final system = fileSystem.buildDocumentSystem();
+        final note = DocumentDefaults.createDocument(name: 'Important');
+        final broken = brokenPage
+            ? note
+                  .setRawPage(
+                    utf8.encode('{"layers":42}'),
+                    note.getPages(true).single,
+                  )
+                  .$1
+            : note.setAsset(kInfoArchiveFile, utf8.encode('{"tools":42}'));
+        final original = broken.toFile();
+        await system.updateFile('/important.bfly', original);
+        await tester.pumpWidget(buildApp(readLocalFile: true));
+        router.go('/local/important.bfly');
+        await pumpUntil(
+          tester,
+          () => observer.lastDocumentBloc != null,
+          'invalid note lookup',
+        );
+        await tester.pumpAndSettle();
+        expect(observer.lastDocumentBloc!.state, isA<DocumentLoadFailure>());
+        expect(find.byType(PadAppBar), findsNothing);
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Back'));
+        await tester.pumpAndSettle();
+        final stored = await system.getAsset(
+          '/important.bfly',
+        ) as FileSystemFile<NoteFile>;
+        expect(stored.data!.data, original.data);
+      },
+    );
+  }
+
+  for (final path in ['missing.bfly', 'notes/Missing note.tbfly']) {
+    testWidgets('missing note link $path does not open a new document', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(readLocalFile: true, guardDocumentExit: true),
+      );
+      router.go('/local/$path');
+      await pumpUntil(
+        tester,
+        () => observer.lastDocumentBloc != null,
+        'missing note lookup',
+      );
+      await tester.pumpAndSettle();
+
+      expect(observer.lastDocumentBloc!.state, isA<DocumentLoadFailure>());
+      expect(find.text('Could not find the note “$path”.'), findsOneWidget);
+      expect(find.byType(PadAppBar), findsNothing);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Back'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('open-document')), findsOneWidget);
+      expect(await fileSystem.buildDocumentSystem().getAsset(path), isNull);
+      verifyNever(() => settingsCubit.addRecentHistory(any()));
+    });
+  }
+
+  testWidgets('a local link to an existing .bfly folder still targets it', (
+    tester,
+  ) async {
+    await fileSystem.buildDocumentSystem().updateFile(
+      '/notebook.bfly/Existing.bfly',
+      DocumentDefaults.createDocument(name: 'Existing').toFile(),
+    );
+    await tester.pumpWidget(buildApp(readLocalFile: true));
+    router.go('/local/notebook.bfly');
+    await pumpUntil(
+      tester,
+      () => observer.lastDocumentBloc?.state is DocumentLoadSuccess,
+      'existing folder open',
+    );
+    await tester.pumpAndSettle();
+    final save = observer.lastDocumentBloc!.editorController.saveCubit;
+    expect(save.state.isCreating, isTrue);
+    expect(save.state.location.isEmpty, isTrue);
+    expect(save.initialDirectory, 'notebook.bfly');
+  });
+
   testWidgets('extensionless notes autosave as bfly in their parent', (
     tester,
   ) async {
@@ -2375,6 +2673,69 @@ void main() {
       'device note becomes unsaved after editing',
     );
   });
+
+  for (final autosave in [false, true]) {
+    testWidgets(
+      'failed ${autosave ? 'autosave' : 'manual save'} reports once and allows retry',
+      (tester) async {
+        final storage = FailingNameCheckFileSystem()..rejectNames = true;
+        fileSystem = MockButterflyFileSystem(
+          settingsCubit: settingsCubit,
+          documents: storage,
+        );
+        when(() => settingsCubit.state).thenReturn(
+          ButterflySettings(
+            defaultTemplate: 'default',
+            autosave: autosave,
+            delayedAutosave: false,
+          ),
+        );
+        await tester.pumpWidget(buildApp());
+        router.go('/new');
+        await pumpUntil(
+          tester,
+          () => observer.lastDocumentBloc?.state is DocumentLoadSuccess,
+          'new document open',
+        );
+        await tester.pumpAndSettle();
+        final bloc = observer.lastDocumentBloc!;
+        final save = bloc.editorController.saveCubit;
+        final strings = AppLocalizations.of(
+          tester.element(find.byType(ProjectPage)),
+        );
+        final warning = find.text(strings.noteSaveFailed);
+        bloc.add(const DocumentDescriptionChanged(name: 'Draft'));
+        await tester.pumpAndSettle();
+        if (!autosave) await pressControlKey(tester, LogicalKeyboardKey.keyS);
+        await pumpUntil(
+          tester,
+          () => warning.evaluate().isNotEmpty,
+          'save failure',
+        );
+        expect(save.state.saved, SaveState.unsaved);
+        expect(save.state.location.isEmpty, isTrue);
+        await pressControlKey(tester, LogicalKeyboardKey.keyS);
+        await pumpUntil(
+          tester,
+          () => save.state.saved == SaveState.unsaved,
+          'retry failure',
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(warning, findsNothing);
+        storage.rejectNames = false;
+        await pressControlKey(tester, LogicalKeyboardKey.keyS);
+        await pumpUntil(
+          tester,
+          () => save.state.saved == SaveState.saved,
+          'successful retry',
+        );
+        expect(save.state.location.fileName, 'Draft.bfly');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('new documents retain their target save folder', (tester) async {
     when(() => settingsCubit.state).thenReturn(

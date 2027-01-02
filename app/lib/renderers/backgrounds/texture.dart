@@ -6,6 +6,9 @@ class TextureBackgroundRenderer extends Renderer<TextureBackground> {
   SurfaceTexture get texture => element.texture;
 
   @override
+  Offset paintOrigin(CameraTransform transform) => transform.position;
+
+  @override
   void build(
     Canvas canvas,
     Size size,
@@ -23,11 +26,10 @@ class TextureBackgroundRenderer extends Renderer<TextureBackground> {
     drawSurfaceTextureOnCanvas(
       texture,
       canvas,
-      1,
+      transform.size,
       viewport.topLeft,
       viewport.size,
-      viewport.topLeft,
-      true,
+      viewport.topLeft - transform.position,
     );
   }
 
@@ -37,12 +39,13 @@ class TextureBackgroundRenderer extends Renderer<TextureBackground> {
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) => drawSurfaceTextureOnSvg(
     texture,
     xml,
+    export.transform.size,
     viewportRect.topLeft,
     viewportRect.size,
     viewportRect.topLeft,
-    true,
   );
 }

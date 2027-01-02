@@ -44,9 +44,7 @@ class SelectHandler extends Handler<SelectTool> {
   @override
   Future<void> resetInput(DocumentBloc bloc) async {
     _submitTransform(bloc);
-    _rectangleFreeSelectionStart = null;
-    _rectangleFreeSelection = null;
-    _lassoFreeSelection = null;
+    _clearFreeSelection();
     _pendingTransform = null;
     _selectionManager.reset();
     await bloc.refresh(allowBake: false);
@@ -571,6 +569,14 @@ class SelectHandler extends Handler<SelectTool> {
   }
 
   @override
+  void onPointerCancel(PointerCancelEvent event, EventContext context) {
+    _pendingTransform = null;
+    _clearFreeSelection();
+    _selectionManager.resetTransform();
+    context.refresh();
+  }
+
+  @override
   Future<void> onScaleEnd(ScaleEndDetails details, EventContext context) async {
     _pendingTransform = null;
 
@@ -591,6 +597,7 @@ class SelectHandler extends Handler<SelectTool> {
     }
 
     context.refreshForegrounds();
+    if (rectangleSelection == null && lassoSelection == null) return;
     if (!context.isCtrlPressed) {
       _selected.clear();
     }
@@ -699,10 +706,17 @@ class SelectHandler extends Handler<SelectTool> {
   ]) {
     final state = bloc.state;
     if (state is! DocumentLoadSuccess) return;
+    final controller = bloc.editorController;
+    final locks = controller.viewCubit.state.locks;
     _selected.clear();
     _selected.addAll(
-      bloc.editorController.rendererCubit.renderers.where(
-        (e) => filter?.call(e) ?? true,
+      controller.rendererCubit.renderers.where(
+        (e) =>
+            !state.invisibleLayers.contains(e.layer) &&
+            (!locks.lockLayer || e.layer == state.currentLayer) &&
+            (!locks.lockCollection ||
+                e.element.collection == state.currentCollection) &&
+            (filter?.call(e) ?? true),
       ),
     );
     _updateSelectionRect();

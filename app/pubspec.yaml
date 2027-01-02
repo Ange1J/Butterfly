@@ -13,7 +13,7 @@ publish_to: none
 # In iOS, build-name is used as CFBundleShortVersionString while build-number used as CFBundleVersion.
 # Read more about iOS versioning at
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
-version: 2.6.6-rc.0+214
+version: 2.6.2-rc.2+216
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
@@ -26,41 +26,41 @@ dependencies:
     sdk: flutter
   butterfly_api:
     path: ../api
-  flutter_svg: ^2.3.0
+  flutter_svg: ^2.6.0
   svg_normalizer:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: 4af814c72f8fb9ff0ebf8c87afda9934b8f5df08
+      ref: 3eeb76062c5291c315383ed90c4f8ec8cde32939
       path: packages/svg_normalizer
-  flutter_bloc: ^9.1.1
+  flutter_bloc: ^9.1.4
   intl: ^0.20.3
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   shared_preferences: ^2.5.6
-  crypto: ^3.0.7
+  crypto: ^3.0.8
   url_launcher: ^6.3.3
   phosphor_flutter:
     git:
       url: https://github.com/CodeDoctorDE/phosphor-flutter.git
       ref: 571650ac818f95a6c1f48f1bf3d33a010505d2c9
-  replay_bloc: ^0.3.0
+  replay_bloc: ^0.3.2
   share_plus: ^13.3.1
   package_info_plus: ^10.2.2
-  idb_shim: ^2.9.11
-  go_router: ^18.0.2
-  xml: ^7.0.1
+  idb_shim: ^2.11.8
+  go_router: ^18.2.1
+  xml: ^7.2.0
   collection: ^1.19.1
-  bloc_concurrency: ^0.3.0
-  camera: ^0.12.1
-  camera_windows: ^0.3.0
+  bloc_concurrency: ^0.3.2
+  camera: ^0.12.2
+  camera_windows: ^0.3.1
   window_manager: ^0.7.2
-  nativeapi: ^0.6.3
+  nativeapi: ^0.6.4
   flex_color_scheme: ^9.0.0
   json_annotation: ^4.12.0
   freezed_annotation: ^3.1.0
-  http: ^1.6.0
+  http: ^1.7.0
   flutter_secure_storage: ^11.2.0
   rxdart: ^0.28.0
-  archive: ^4.8.0
+  archive: ^4.8.3
   animations: ^3.0.0
   connectivity_plus: ^7.3.2
   cross_file: ^0.3.5+5
@@ -70,17 +70,17 @@ dependencies:
   settings_leap:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: e1fb7dfc273b989e545b8690eca8faa71fc93f86
+      ref: 0a78a8a3816c9f5bb99aaa1f65ddae8061b6e650
       path: packages/settings_leap
   material_leap:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: fa99dec12b1ee483c45caf11820df097d4536411
+      ref: bc8e4ada55e2c75ba4983b60a706206e480b8669
       path: packages/material_leap
   lw_sysapi:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: 2d7125970fbb336802f47feac32fc6b16cfdb8bd
+      ref: 4fd900e5e017db32bd148281e4a9a491c3da6680
       path: packages/lw_sysapi
   networker:
     git:
@@ -100,17 +100,17 @@ dependencies:
   swamp_api:
     git:
       url: https://github.com/LinwoodDev/Swamp.git
-      ref: e532412a7388d2da30e33b2423e3904f30e1c4bc
+      ref: 3f526c387977ca90c63574a2a97b08a1ec78775c
       path: api
   lw_file_system:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: 543ebfbfd94e962068b832a15ac49819410956b2
+      ref: 69076a55bff02a6b375bac0ceb0edcc3af8bf5a9
       path: packages/lw_file_system
   keybinder:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: 20bc6a31fb0578e31fb9c80689c47175e8d7834c
+      ref: feef7682af6dad1f51ca467d247b084322204943
       path: packages/keybinder
   flutter_localized_locales: ^2.0.5
   cryptography_flutter_plus: ^3.2.0
@@ -119,15 +119,16 @@ dependencies:
     git:
       url: https://github.com/CodeDoctorDE/popover.git
       ref: 8b73219ac9c6bc7e8690d3b01a9920877f654eeb
-  markdown: ^7.3.1
-  image: ^4.10.1
+  markdown: ^7.4.0
+  image: ^4.15.1
   one_dollar_unistroke_recognizer: ^1.3.5
+  flutter_rust_bridge: ^2.13.0
   onenote_parser:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
-      ref: bdf8256e63255cef63dde3f2b9bcb8a552670225
+      ref: 53c94d52166ccf7793d284c908494374027959b1
       path: packages/onenote_parser
-  web: ^1.1.1
+  web: ^1.1.2
   cryptography_plus: ^3.0.0
   barcode:
     git:
@@ -136,14 +137,14 @@ dependencies:
       path: barcode
   network_info_plus: ^8.2.2
   flutter_math_fork: ^0.7.4
-  synchronized: ^3.4.2
-  pdfrx: ^3.0.2
-  talker_flutter: ^5.1.20
-  talker: ^5.1.20
-  talker_bloc_logger: ^5.1.20
-  html: ^0.15.7
+  synchronized: ^3.6.1+3
+  pdfrx: ^3.10.0
+  talker_flutter: ^5.4.4
+  talker: ^5.4.4
+  talker_bloc_logger: ^5.4.4
+  html: ^0.15.8
   #flutter_native_splash: ^2.4.7
-  material_ui: ^1.8.0
+  material_ui: ^1.14.0
   device_info_plus: ^13.3.0
 dev_dependencies:
   integration_test:
@@ -154,9 +155,9 @@ dev_dependencies:
     sdk: flutter
   flutter_driver:
     sdk: flutter
-  build_runner: ^2.16.2
-  json_serializable: ^6.14.1
-  freezed: ^4.0.2
+  build_runner: ^2.17.2
+  json_serializable: ^6.15.2
+  freezed: ^4.0.3
   msix: ^3.18.0
   mocktail: ^1.0.5
 # For information on the generic Dart part of this file, see the

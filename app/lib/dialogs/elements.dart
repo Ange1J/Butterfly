@@ -42,18 +42,13 @@ ContextMenuBuilder buildElementsContextMenu(
     return [
       if (rect == null) ...[
         ContextMenuItem(
-          onPressed: () {
+          onPressed: () async {
             Navigator.of(context).pop(true);
-            try {
-              importService
-                  .importClipboard(state.data, position: documentPosition)
-                  .then(
-                    (e) => e?.submit(
-                      position: documentPosition,
-                      viewportRotation: viewportRotation,
-                    ),
-                  );
-            } catch (_) {}
+            await importService.pasteClipboard(
+              state,
+              position: documentPosition,
+              viewportRotation: viewportRotation,
+            );
           },
           icon: const PhosphorIcon(PhosphorIconsLight.clipboard),
           label: AppLocalizations.of(context).paste,
@@ -198,13 +193,14 @@ ContextMenuBuilder buildElementsContextMenu(
         ),
         ...buildGeneralAreaContextMenu(
           bloc,
+          state,
           Area(
             width: rect.width,
             height: rect.height,
             position: rect.topLeft.toPoint(),
           ),
           settingsCubit,
-          renderers.map((e) => e.element).toList(),
+          selection: renderers,
         )(context),
       ],
     ];

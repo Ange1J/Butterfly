@@ -1,32 +1,36 @@
 ---
-title: Area tool
+title: エリアツール
 ---
 
-The area tool allows you to create, edit and remove areas.
+領域ツールで領域の作成、編集、削除ができます。
 
-For an overview of how areas work, see [Areas](../../areas).
+領域の仕組みについては[領域](../../areas)をご覧ください。
 
 ## アクション
 
-|     マウス     |    タッチ    |   アクション   |
-| :---------: | :-------: | :-------: |
-| 左クリックしてドラッグ | タップしてドラッグ | 新しいエリアを作成 |
-|    中央クリック   |    2本の指   |  キャンバスを移動 |
-|    右クリック    |   ロングタップ  |   エリアを編集  |
+| マウス             | タッチ           | アクション         |
+| :-------------- | :------------ | :------------ |
+| 何もないところからドラッグ   | 何もないところからドラッグ | 新しいエリアを作成     |
+| エリア内をドラッグ       | エリア内をドラッグ     | エリアを中身ごと移動    |
+| エリアをクリック        | エリアをタップ       | サイズ変更ハンドルを表示  |
+| ハンドルをドラッグ       | ハンドルをドラッグ     | エリアのサイズを変更    |
+| 中央ボタンを押しながらドラッグ | 2本の指          | キャンバスを移動      |
+| **Ctrl** + ドラッグ | 長押ししてからドラッグ   | エリア内に別のエリアを作成 |
+| 右クリック           | 長押ししてから指を離す   | エリアを編集        |
 
-## Configuration {#configuration}
+## 設定 {#configuration}
 
-|     属性 | デフォルト | 説明                                                                                                                                                                                                                                                                                                                                                                                                               |
-| -----: | :---: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 名前を求める | false | Whether a name prompt will appear before creation.                                                                                                                                                                                                                                                                                                                                               |
-|      色 |  未設定  | Optional color used to display the area.                                                                                                                                                                                                                                                                                                                                                         |
-|  プリセット |  none | Size and aspect ratio presets in the area size controls.                                                                                                                                                                                                                                                                                                                                         |
-|  Width |  `0`  | The fixed width for new areas. If set to `0`, this setting will be ignored.                                                                                                                                                                                                                                                                                                      |
-|     高さ |  `0`  | The fixed height for new areas. If set to `0`, this setting will be ignored.                                                                                                                                                                                                                                                                                                     |
-| アスペクト比 |  `0`  | The fixed aspect ratio for new areas. Select a preset from the segmented control or enter a custom value in the input field. An aspect ratio is defined as width / height, so values less than `1` will be taller than they are wide, and values greater than `1` will be wider than they are tall. If set to `0`, this setting will be ignored. |
+|     属性 | デフォルト | 説明                                                                                                                    |
+| -----: | :---: | :-------------------------------------------------------------------------------------------------------------------- |
+| 名前を求める | false | 作成前に名前の入力を求めるかどうかを指定します。                                                                                              |
+|      色 |  未設定  | 領域の表示色です。指定は任意です。                                                                                                     |
+|  プリセット |   なし  | 領域のサイズ設定で使用できる、大きさと縦横比のプリセットです。                                                                                       |
+|      幅 |  `0`  | 新しい領域の幅を固定します。 `0` に設定すると、この設定は無視されます。                                                                                |
+|     高さ |  `0`  | 新しい領域の高さを固定します。 `0` に設定すると、この設定は無視されます。                                                                               |
+| アスペクト比 |  `0`  | 新しい領域の縦横比を固定します。選択ボタンでプリセットを選ぶか、入力欄に任意の値を入力します。縦横比は幅を高さで割った値です。`1` 未満なら縦長、`1` より大きければ横長になります。 `0` に設定すると、この設定は無視されます。 |
 
 アスペクト比のプリセットは3つあります:
 
 - 正方形（1:1）
-- Page portrait (1/sqrt(2)) - This is the default aspect ratio of an A4 page in portrait mode.
-- Page landscape (sqrt(2)) - This is the default aspect ratio of an A4 page in landscape mode.
+- 用紙（縦向き、1/√2）– A4 用紙を縦向きにしたときの標準の縦横比です。
+- 用紙（横向き、√2）– A4 用紙を横向きにしたときの標準の縦横比です。

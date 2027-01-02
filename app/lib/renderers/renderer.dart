@@ -12,6 +12,7 @@ import 'package:butterfly/helpers/markdown/latex.dart';
 import 'package:butterfly/helpers/rect.dart';
 import 'package:butterfly/helpers/point.dart';
 import 'package:butterfly/helpers/svg.dart';
+import 'package:butterfly/models/export_format.dart';
 import 'package:butterfly/visualizer/element.dart';
 import 'package:butterfly/visualizer/text.dart';
 import 'package:butterfly/widgets/context_menu.dart';
@@ -20,6 +21,7 @@ import 'package:butterfly_api/butterfly_text.dart' as text;
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart' hide Image;
 import 'package:butterfly/src/generated/i18n/app_localizations.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -43,6 +45,7 @@ import 'textures/texture.dart';
 part 'renderer.freezed.dart';
 
 part 'backgrounds/texture.dart';
+part 'backgrounds/tiles.dart';
 part 'backgrounds/svg.dart';
 part 'backgrounds/image.dart';
 part 'elements/image.dart';
@@ -204,15 +207,10 @@ class ElementPaintRenderer {
         base64: true,
       );
     } else {
-      final mimeType = switch (img.findDecoderForData(data)?.format) {
-        img.ImageFormat.jpg => 'image/jpeg',
-        img.ImageFormat.gif => 'image/gif',
-        img.ImageFormat.webp => 'image/webp',
-        img.ImageFormat.bmp => 'image/bmp',
-        img.ImageFormat.ico => 'image/x-icon',
-        _ => 'image/png',
-      };
-      imageData = UriData.fromBytes(data, mimeType: mimeType);
+      imageData = UriData.fromBytes(
+        data,
+        mimeType: ExportFormat.fromImage(data).mimeType,
+      );
     }
 
     final width = '${tile.width * scale}';
@@ -267,7 +265,12 @@ class ElementPaintRenderer {
     _imageResource.dispose();
   }
 
-  Paint build(ElementPaint paint, Rect bounds, {PaintingStyle? style}) {
+  Paint build(
+    ElementPaint paint,
+    Rect bounds, {
+    PaintingStyle? style,
+    Offset origin = .zero,
+  }) {
     final preview = paint.previewColor;
     final result = Paint()
       ..color = preview.toColor()
@@ -276,11 +279,11 @@ class ElementPaintRenderer {
       result.maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, paint.blur);
     }
     switch (paint) {
-      case ImageElementPaint(:final scale, :final tint):
-        if (!_applyImageShader(result, scale, tint)) return result;
-      case SvgElementPaint(:final scale, :final tint):
-        if (!_applyImageShader(result, scale, tint)) return result;
+      case ImageElementPaint(:final scale, :final tint) ||
+          SvgElementPaint(:final scale, :final tint):
+        if (!_applyImageShader(result, scale, tint, origin)) return result;
       case GradientElementPaint(:final gradient):
+        bounds = bounds.shift(-origin);
         final tileMode = TileMode.clamp;
         late final ui.Shader shader;
         switch (gradient) {
@@ -317,10 +320,16 @@ class ElementPaintRenderer {
     return result;
   }
 
-  bool _applyImageShader(Paint paint, double scale, SRGBColor tint) {
+  bool _applyImageShader(
+    Paint paint,
+    double scale,
+    SRGBColor tint,
+    Offset origin,
+  ) {
     final image = _image;
     if (image == null) return false;
-    final matrix = Matrix4.diagonal3Values(scale, scale, 1);
+    final matrix = Matrix4.diagonal3Values(scale, scale, 1)
+      ..setTranslationRaw(-origin.dx, -origin.dy, 0);
     paint
       ..color = Colors.white
       ..shader = ui.ImageShader(
@@ -354,6 +363,16 @@ class DefaultHitCalculator extends HitCalculator {
   }
 }
 
+Offset _inverseTransformPoint(
+  Offset point,
+  Offset center,
+  double radians,
+  double shear,
+) {
+  final rotated = (point - center).rotate(Offset.zero, -radians);
+  return center + Offset(rotated.dx - rotated.dy * shear, rotated.dy);
+}
+
 class TransformedHitCalculator extends HitCalculator {
   final HitCalculator delegate;
   final Offset center;
@@ -367,22 +386,22 @@ class TransformedHitCalculator extends HitCalculator {
     this.shear,
   );
 
-  Offset _inverse(Offset point) {
-    final rotated = (point - center).rotate(Offset.zero, -rotation);
-    return center + Offset(rotated.dx - rotated.dy * shear, rotated.dy);
-  }
-
   @override
   bool hitPolygon(
     List<Offset> polygon, {
     HitElementMode hitElementMode = .touchAnywhere,
   }) => delegate.hitPolygon(
-    polygon.map(_inverse).toList(),
+    polygon
+        .map((point) => _inverseTransformPoint(point, center, rotation, shear))
+        .toList(),
     hitElementMode: hitElementMode,
   );
 }
 
 abstract class HitCalculator {
+  // Keep the distance tolerance below a pixel even at the deepest zoom.
+  static const _epsilon = 0.1 / kMaxInfiniteZoom;
+
   bool hitPolygon(
     List<Offset> polygon, {
     HitElementMode hitElementMode = .touchAnywhere,
@@ -433,27 +452,22 @@ abstract class HitCalculator {
   bool isFinitePolygon(List<Offset> polygon) => polygon.every(_isFiniteOffset);
 
   bool _isPointOnSegment(Offset point, Offset a, Offset b) {
-    const epsilon = 1e-10;
     if (a == b) {
-      return (point - a).distanceSquared <= epsilon * epsilon;
+      return (point - a).distanceSquared <= _epsilon * _epsilon;
     }
-    final cross =
-        (point.dy - a.dy) * (b.dx - a.dx) - (point.dx - a.dx) * (b.dy - a.dy);
-    if (cross.abs() > epsilon) return false;
-
-    final dot =
-        (point.dx - a.dx) * (b.dx - a.dx) + (point.dy - a.dy) * (b.dy - a.dy);
-    if (dot < -epsilon) return false;
-
-    final lengthSquared =
-        (b.dx - a.dx) * (b.dx - a.dx) + (b.dy - a.dy) * (b.dy - a.dy);
-    return dot <= lengthSquared + epsilon;
+    if (_orientation(a, b, point) != 0) return false;
+    return point.dx >= min(a.dx, b.dx) - _epsilon &&
+        point.dx <= max(a.dx, b.dx) + _epsilon &&
+        point.dy >= min(a.dy, b.dy) - _epsilon &&
+        point.dy <= max(a.dy, b.dy) + _epsilon;
   }
 
   int _orientation(Offset a, Offset b, Offset c) {
-    const epsilon = 1e-10;
-    final value = (b.dy - a.dy) * (c.dx - b.dx) - (b.dx - a.dx) * (c.dy - b.dy);
-    if (value.abs() <= epsilon) return 0;
+    // The cross product is the perpendicular distance times segment length.
+    // A fixed threshold would treat tiny strokes as collinear.
+    final segment = b - a;
+    final value = segment.dy * (c.dx - b.dx) - segment.dx * (c.dy - b.dy);
+    if (value.abs() <= _epsilon * segment.distance) return 0;
     return value > 0 ? 1 : 2;
   }
 
@@ -489,11 +503,10 @@ abstract class HitCalculator {
     final bounds2 = _polygonBounds(poly2);
     // Keep touching boundaries and zero-width/height polygons eligible for
     // intersection, unlike Rect.overlaps. Allow for the segment tolerance.
-    const epsilon = 1e-10;
-    if (bounds1.right < bounds2.left - epsilon ||
-        bounds2.right < bounds1.left - epsilon ||
-        bounds1.bottom < bounds2.top - epsilon ||
-        bounds2.bottom < bounds1.top - epsilon) {
+    if (bounds1.right < bounds2.left - _epsilon ||
+        bounds2.right < bounds1.left - _epsilon ||
+        bounds1.bottom < bounds2.top - _epsilon ||
+        bounds2.bottom < bounds1.top - _epsilon) {
       return false;
     }
 
@@ -582,6 +595,9 @@ class BorrowedElementRenderer extends Renderer<PadElement> {
   BorrowedElementRenderer(this.source) : super(source.element, source.layer);
 
   @override
+  Renderer<PadElement> get paintSource => source;
+
+  @override
   Rect? get rect => source.rect;
 
   @override
@@ -606,12 +622,35 @@ class BorrowedElementRenderer extends Renderer<PadElement> {
   );
 }
 
+/// Renderers sharing a group are composited together at the first member's
+/// position in paint order.
+abstract class CombinableRenderer<T> extends Renderer<T> {
+  CombinableRenderer(super.element, [super.layer]);
+
+  String? get combineId;
+  bool get needsOwnLayer;
+  Rect? get layerBounds;
+  void buildCombined(Canvas canvas);
+}
+
+class SvgRenderContext {
+  final AssetService assets;
+  final CameraTransform transform;
+  final Size size;
+
+  const SvgRenderContext(this.assets, this.transform, this.size);
+}
+
 abstract class Renderer<T> {
   final T element;
   final String? layer;
   Area? area;
 
   Renderer(this.element, [this.layer]);
+
+  Renderer<T> get paintSource => this;
+
+  bool shouldPaint(CameraTransform transform) => true;
 
   factory Renderer.fromInstance(T element, [String? layer]) {
     // Elements
@@ -683,6 +722,18 @@ abstract class Renderer<T> {
 
   bool isVisible(Rect rect) => expandedRect?.overlaps(rect) ?? true;
 
+  // Map the viewport back into the element's unrotated drawing coordinates.
+  Rect localViewport(Rect viewport) {
+    if (rotation == 0 && shear == 0) return viewport;
+    final center = rect?.center ?? Offset.zero;
+    final matrix = Matrix4.rotationZ(rotation * pi / 180)
+      ..multiply(Matrix4.identity()..setEntry(0, 1, shear));
+    return MatrixUtils.inverseTransformRect(
+      matrix,
+      viewport.shift(-center),
+    ).shift(center);
+  }
+
   Rect? get expandedRect {
     final current = rect;
     if (current == null) return null;
@@ -726,18 +777,22 @@ abstract class Renderer<T> {
     );
   }
 
-  bool transformCanvas(Canvas canvas) {
+  // Paths use single precision. Subtract the camera position in double
+  // precision before passing a renderer's local coordinates to Flutter.
+  Offset paintOrigin(CameraTransform transform) => Offset.zero;
+
+  void transformCanvas(Canvas canvas, CameraTransform transform) {
+    final origin = paintOrigin(transform);
+    final offset = origin - transform.position;
+    canvas.translate(offset.dx, offset.dy);
     final radians = rotation * pi / 180;
-    if (radians == 0 && shear == 0) {
-      return false;
-    }
+    if (radians == 0 && shear == 0) return;
     final center = rect?.center;
-    canvas.save();
-    if (center != null) canvas.translate(center.dx, center.dy);
+    final pivot = center == null ? Offset.zero : center - origin;
+    canvas.translate(pivot.dx, pivot.dy);
     canvas.rotate(radians);
     canvas.transform((Matrix4.identity()..setEntry(0, 1, shear)).storage);
-    if (center != null) canvas.translate(-center.dx, -center.dy);
-    return true;
+    canvas.translate(-pivot.dx, -pivot.dy);
   }
 
   void build(
@@ -765,11 +820,14 @@ abstract class Renderer<T> {
   @protected
   HitCalculator createHitCalculator() => DefaultHitCalculator(rect, 0);
 
-  void buildSvg(
+  /// Synchronous for vector content. The exporter waits for asynchronous
+  /// assets before applying transforms and drawing the next element.
+  FutureOr<void> buildSvg(
     XmlDocument xml,
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) {}
 
   Renderer<T>? transform({

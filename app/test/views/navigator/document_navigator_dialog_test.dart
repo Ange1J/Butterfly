@@ -4,14 +4,17 @@ import 'package:archive/archive.dart';
 import 'package:butterfly/api/file_system.dart';
 import 'package:butterfly/bloc/document_bloc.dart';
 import 'package:butterfly/cubits/editor_controller.dart';
+import 'package:butterfly/cubits/editor_session.dart';
 import 'package:butterfly/cubits/settings.dart';
 import 'package:butterfly/cubits/transform.dart';
 import 'package:butterfly/dialogs/packs/components.dart';
 import 'package:butterfly/handlers/handler.dart';
 import 'package:butterfly/models/defaults.dart';
 import 'package:butterfly/models/viewport.dart';
+import 'package:butterfly/services/document_state.dart';
 import 'package:butterfly/src/generated/i18n/app_localizations.dart';
 import 'package:butterfly/views/navigator/view.dart';
+import 'package:butterfly/widgets/editable_list_tile.dart';
 import 'package:butterfly_api/butterfly_api.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -76,6 +79,7 @@ void main() {
     required bool asDialog,
     bool showNavigatorPreviews = false,
     bool addComponentPack = false,
+    List<Waypoint> waypoints = const [Waypoint('Home', Point(250, 150), 1)],
   }) async {
     final fileSystem = _WidgetFileSystem();
     final settingsCubit = fileSystem.settingsCubit as MockSettingsCubit;
@@ -102,12 +106,12 @@ void main() {
         DocumentLayer(id: 'bottom', name: 'Bottom'),
         DocumentLayer(id: 'top', name: 'Top'),
       ],
-      waypoints: const [Waypoint('Home', Point(250, 150), 1)],
+      waypoints: waypoints,
       areas: const [
         Area(name: 'Area A', width: 200, height: 100, position: Point(0, 0)),
         Area(name: 'Area B', width: 200, height: 100, position: Point(300, 0)),
         Area(
-          name: 'Folder/Nested Area',
+          name: 'Folder/Child/Nested Area',
           width: 200,
           height: 100,
           position: Point(600, 0),
@@ -119,7 +123,17 @@ void main() {
     String firstPageId;
     (data, firstPageId) = data.setPage(firstPage, 'First');
     (data, _) = data.setPage(
-      DocumentPage(layers: [DocumentLayer(id: 'second-layer')]),
+      DocumentPage(
+        layers: [DocumentLayer(id: 'second-layer')],
+        areas: const [
+          Area(
+            name: 'Far',
+            width: 100,
+            height: 50,
+            position: Point(10000, 10000),
+          ),
+        ],
+      ),
       'Second',
     );
     (data, _) = data.setPage(
@@ -127,10 +141,26 @@ void main() {
       'Section/Nested',
     );
 
+    final transform = TransformCubit(1);
+    final session = page != NavigatorPage.areas
+        ? null
+        : EditorSessionCubit(
+            service: DocumentStateService(
+              fileSystem.buildDocumentStateSystem(),
+            ),
+            transformCubit: transform,
+            initialState: PersistedDocumentState(
+              pageName: firstPageId,
+              pageCameras: const {
+                '1.Second': PersistedCameraState(zoom: 2, rotation: pi / 2),
+              },
+            ),
+          );
     final editorController = EditorController(
       settingsCubit,
-      TransformCubit(1),
+      transform,
       CameraViewport.unbaked(width: 400, height: 400),
+      editorSessionCubit: session,
     );
     editorController.rendererCubit.enableDirectRendering();
     editorController.viewCubit.setNavigator(page: page);
@@ -147,6 +177,7 @@ void main() {
       firstPageId,
     );
     addTearDown(() async {
+      await session?.close();
       await bloc.close();
       await editorController.close();
       await windowCubit.close();
@@ -175,33 +206,33 @@ void main() {
     }
 
     await tester.pumpWidget(
-      wrapProviders(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: const [
-            ...AppLocalizations.localizationsDelegates,
-            LeapLocalizations.delegate,
-          ],
-          supportedLocales: AppLocalizations.supportedLocales,
-          initialRoute: asDialog ? '/' : '/panel',
-          routes: {
-            '/panel': (_) => const Scaffold(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: const [
+          ...AppLocalizations.localizationsDelegates,
+          LeapLocalizations.delegate,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        initialRoute: asDialog ? '/' : '/panel',
+        routes: {
+          '/panel': (_) => wrapProviders(
+            const Scaffold(
               body: SizedBox(
                 width: 500,
                 child: DocumentNavigator(asDialog: false),
               ),
             ),
-          },
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => ElevatedButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) =>
-                      wrapProviders(const DocumentNavigator(asDialog: true)),
-                ),
-                child: const Text('Open navigator'),
+          ),
+        },
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) =>
+                    wrapProviders(const DocumentNavigator(asDialog: true)),
               ),
+              child: const Text('Open navigator'),
             ),
           ),
         ),
@@ -227,6 +258,169 @@ void main() {
     await tester.pump(kDoubleTapTimeout);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('waypoint add and rename reject duplicate names', (tester) async {
+    final harness = await pumpNavigator(
+      tester,
+      page: .waypoints,
+      asDialog: true,
+    );
+    final bloc = harness.bloc;
+    final home = bloc.state.page!.waypoints.single;
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Home');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create').last);
+    await tester.pumpAndSettle();
+    expect(find.text('This element already exists'), findsOneWidget);
+    expect(bloc.state.page!.waypoints, [home]);
+    await tester.enterText(find.byType(TextFormField), 'Second');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create').last);
+    await tester.pumpAndSettle();
+    final second = bloc.state.page!.waypoints.last;
+    expect(second.name, 'Second');
+    final tile = find.widgetWithText(EditableListTile, 'Second');
+    await tester.tap(tile);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+      of: find.byType(EditableListTile),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(input, 'Home');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(bloc.state.page!.waypoints, [home, second]);
+    expect(find.text('Second'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(DocumentNavigator),
+        matching: find.text('This element already exists'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('reordering search results uses the document waypoint index', (
+    tester,
+  ) async {
+    const first = Waypoint('Spot A', Point(0, 0));
+    const other = Waypoint('Other', Point(10, 20));
+    const last = Waypoint('Spot B', Point(20, 40));
+    final harness = await pumpNavigator(
+      tester,
+      page: .waypoints,
+      asDialog: false,
+      waypoints: [Waypoint.defaultOrigin, first, other, last],
+    );
+    await tester.enterText(find.byType(SearchBar), 'Spot');
+    await tester.pumpAndSettle();
+    tester
+        .widget<ReorderableListView>(find.byType(ReorderableListView))
+        .onReorderItem!(0, 1);
+    await tester.pumpAndSettle();
+    expect(harness.bloc.state.page!.waypoints, [
+      Waypoint.defaultOrigin,
+      other,
+      last,
+      first,
+    ]);
+  });
+
+  testWidgets('resetting a custom origin updates the waypoint and camera', (
+    tester,
+  ) async {
+    final harness = await pumpNavigator(
+      tester,
+      page: .waypoints,
+      asDialog: true,
+      waypoints: const [Waypoint(null, Point(10, 20), 2)],
+    );
+    harness.editorController.transformCubit.move(const Offset(50, 50));
+    await tester.tap(find.byTooltip('Actions').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Reset'));
+    await tester.pumpAndSettle();
+    expect(
+      harness.bloc.state.page!.getOriginWaypoint(),
+      Waypoint.defaultOrigin,
+    );
+    expect(harness.editorController.transformCubit.state.position, Offset.zero);
+  });
+
+  testWidgets('a legacy waypoint collision never removes both destinations', (
+    tester,
+  ) async {
+    const first = Waypoint('Spot', Point(0, 0), 1);
+    const second = Waypoint('Spot', Point(10, 20), 2);
+    final harness = await pumpNavigator(
+      tester,
+      page: .waypoints,
+      asDialog: true,
+      waypoints: [first, second],
+    );
+    expect(find.text('Spot'), findsNWidgets(2));
+    expect(find.widgetWithText(EditableListTile, 'Spot'), findsOneWidget);
+    harness.bloc.add(const WaypointRemoved('Spot'));
+    await tester.pumpAndSettle();
+    expect(harness.bloc.state.page!.waypoints, [second]);
+    expect(find.widgetWithText(EditableListTile, 'Spot'), findsOneWidget);
+  });
+
+  testWidgets('area names must be unique within a page', (tester) async {
+    await pumpNavigator(tester, page: .areas, asDialog: false);
+    final tile = tester.widget<EditableListTile>(
+      find.widgetWithText(EditableListTile, 'Area A'),
+    );
+    expect(tile.validator!('Area A'), isNull);
+    expect(tile.validator!('Area B'), isNotNull);
+  });
+
+  testWidgets('a cross-page area jump restores the page before centering', (
+    tester,
+  ) async {
+    final harness = await pumpNavigator(tester, page: .areas, asDialog: false);
+    final transform = harness.editorController.transformCubit;
+    final bloc = harness.bloc;
+    transform.teleport(const Offset(70, 30), 1.5);
+    await tester.tap(
+      find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'Pages'),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Far'));
+    await tapEditableTile(tester, find.text('Far'));
+    expect(bloc.state.currentArea?.name, 'Far');
+    expect(transform.state.rotation, closeTo(pi / 2, 1e-8));
+    final position = transform.state.globalToLocal(const Offset(10050, 10025));
+    expect(position.dx, closeTo(200, 1e-8));
+    expect(position.dy, closeTo(200, 1e-8));
+    bloc.add(const PageChanged('0.First'));
+    await tester.pumpAndSettle();
+    expect(transform.state.position, const Offset(70, 30));
+    expect(transform.state.size, 1.5);
+  });
+
+  testWidgets('inserting pages preserves existing camera positions', (
+    tester,
+  ) async {
+    final harness = await pumpNavigator(tester, page: .areas, asDialog: false);
+    final transform = harness.editorController.transformCubit;
+    transform.teleport(const Offset(90, 120), 3);
+    final page = harness.bloc.state.page;
+    harness.bloc.add(
+      PagesAdded([PageAddedDetails(name: 'Inserted', index: 0, page: page)]),
+    );
+    await tester.pumpAndSettle();
+    harness.bloc.add(const PageChanged('1.First'));
+    await tester.pumpAndSettle();
+    expect(transform.state.position, const Offset(90, 120));
+    expect(transform.state.size, 3);
+  });
 
   group('DocumentNavigator dialog auto-close', () {
     testWidgets('closes dialog when selecting a page', (tester) async {
@@ -349,6 +543,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(DocumentNavigator), findsOneWidget);
+      await tester.tap(find.text('Child'));
+      await tester.pumpAndSettle();
       expect(find.text('Nested Area'), findsOneWidget);
     });
 

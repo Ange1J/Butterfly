@@ -1,32 +1,36 @@
 ---
-title: Area tool
+title: Gebied
 ---
 
-The area tool allows you to create, edit and remove areas.
+Met het gebiedsgereedschap kun je gebieden maken, bewerken en verwijderen.
 
-For an overview of how areas work, see [Areas](../../areas).
+Lees [Gebieden](../../areas) om te zien hoe gebieden werken.
 
 ## acties
 
-|                 Muis                |    Aanraking   |         actie         |
-| :---------------------------------: | :------------: | :-------------------: |
-| Klik met de linkermuisknop en sleep |  Tik en sleep  | Maak een nieuw gebied |
-|            Middelste klik           |  Twee vingers  |   Canvas verplaatsen  |
-|       Klik met rechtermuisknop      | Lang indrukken |    Gebied bewerken    |
+| Muis                                       | Aanraking                  | actie                                          |
+| :----------------------------------------- | :------------------------- | :--------------------------------------------- |
+| Vanaf een lege plek slepen                 | Vanaf een lege plek slepen | Maak een nieuw gebied                          |
+| Binnen een gebied slepen                   | Binnen een gebied slepen   | Het gebied met de inhoud verplaatsen           |
+| Op een gebied klikken                      | Op een gebied tikken       | Grepen voor het aanpassen van de grootte tonen |
+| Een greep slepen                           | Een greep slepen           | De grootte van het gebied aanpassen            |
+| Met de middelste muisknop ingedrukt slepen | Twee vingers               | Het canvas verplaatsen                         |
+| **Ctrl** ingedrukt houden en slepen        | Lang indrukken en slepen   | Een gebied binnen een ander gebied maken       |
+| Klik met rechtermuisknop                   | Lang indrukken en loslaten | Het gebied bewerken                            |
 
-## Configuration {#configuration}
+## Instellingen {#configuration}
 
-|            Eigenschap |    Standaard   | Beschrijving                                                                                                                                                                                                                                                                                                                                                                                                     |
-| --------------------: | :------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|         Vraag om naam |     Onjuist    | Whether a name prompt will appear before creation.                                                                                                                                                                                                                                                                                                                                               |
-|                 Kleur | Niet ingesteld | Optional color used to display the area.                                                                                                                                                                                                                                                                                                                                                         |
-| Voorkeursinstellingen |      none      | Size and aspect ratio presets in the area size controls.                                                                                                                                                                                                                                                                                                                                         |
-|                 Width |       `0`      | The fixed width for new areas. If set to `0`, this setting will be ignored.                                                                                                                                                                                                                                                                                                      |
-|                 Højde |       `0`      | The fixed height for new areas. If set to `0`, this setting will be ignored.                                                                                                                                                                                                                                                                                                     |
-|     Aspect verhouding |       `0`      | The fixed aspect ratio for new areas. Select a preset from the segmented control or enter a custom value in the input field. An aspect ratio is defined as width / height, so values less than `1` will be taller than they are wide, and values greater than `1` will be wider than they are tall. If set to `0`, this setting will be ignored. |
+|            Eigenschap |    Standaard   | Beschrijving                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------: | :------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|         Vraag om naam |      false     | Of er vóór het maken om een naam wordt gevraagd.                                                                                                                                                                                                                                                                                                                                                         |
+|                 Kleur | Niet ingesteld | Optionele kleur voor het weergeven van het gebied.                                                                                                                                                                                                                                                                                                                                                       |
+| Voorkeursinstellingen |      geen      | Voorinstellingen voor afmetingen en verhoudingen in de grootte-instellingen van het gebied.                                                                                                                                                                                                                                                                                                              |
+|               Breedte |       `0`      | De vaste breedte voor nieuwe gebieden. Bij de waarde `0` wordt deze instelling genegeerd.                                                                                                                                                                                                                                                                                                |
+|                Hoogte |       `0`      | De vaste hoogte voor nieuwe gebieden. Bij de waarde `0` wordt deze instelling genegeerd.                                                                                                                                                                                                                                                                                                 |
+|     Aspect verhouding |       `0`      | De vaste beeldverhouding voor nieuwe gebieden. Kies een voorinstelling met de keuzeknoppen of typ een aangepaste waarde in het invoerveld. De beeldverhouding is de breedte gedeeld door de hoogte. Bij waarden onder `1` is het gebied hoger dan breed en boven `1` breder dan hoog. Bij de waarde `0` wordt deze instelling genegeerd. |
 
 Er zijn drie beeldverhouding voorinstellingen:
 
 - Vierkant (1:1)
-- Page portrait (1/sqrt(2)) - This is the default aspect ratio of an A4 page in portrait mode.
-- Page landscape (sqrt(2)) - This is the default aspect ratio of an A4 page in landscape mode.
+- Staande pagina (1/sqrt(2)) – de standaardverhouding van een staand A4-vel.
+- Liggende pagina (sqrt(2)) – de standaardverhouding van een liggend A4-vel.

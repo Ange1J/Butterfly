@@ -103,9 +103,14 @@ abstract class GenericTextRenderer<T extends LabelElement> extends Renderer<T> {
     AssetService assetService,
     DocumentPage page,
   ) async {
-    final paragraph = getParagraph(document);
     await super.setup(transformCubit, document, assetService, page);
     if (_latexRunner.isDisposed) return;
+    layoutText(document);
+  }
+
+  /// Measure text before placement, even without an open editor or viewport.
+  void layoutText(NoteData document) {
+    final paragraph = getParagraph(document);
     _createTool(paragraph);
     _updateRect();
     _specialPlaceholders = _getSpecialPlaceholders(paragraph);
@@ -167,7 +172,11 @@ abstract class GenericTextRenderer<T extends LabelElement> extends Renderer<T> {
     final paragraphStyle =
         styleSheet.resolveParagraphProperty(paragraph.property) ??
         const text.DefinedParagraphProperty();
-    final pixelRatio = transform.pixelRatio * transform.size;
+    // A subpixel raster rounds up to one pixel, inflating the placeholder
+    // when converted back to document units. Keep at least native resolution.
+    final rasterScale = (scale.abs() * transform.pixelRatio * transform.size)
+        .clamp(1.0, 16.0);
+    final pixelRatio = rasterScale / scale.abs();
     return _latexRunner.run(
       (operation) async {
         final images = <int, (ui.Image, double)>{};
@@ -178,10 +187,7 @@ abstract class GenericTextRenderer<T extends LabelElement> extends Renderer<T> {
           }
           try {
             final widget = _buildLatexElement(styleSheet, paragraphStyle, span);
-            final image = await renderWidget(
-              widget,
-              pixelRatio: scale * pixelRatio,
-            );
+            final image = await renderWidget(widget, pixelRatio: rasterScale);
             images[index] = (image, pixelRatio);
           } catch (_) {}
         }
@@ -281,6 +287,7 @@ abstract class GenericTextRenderer<T extends LabelElement> extends Renderer<T> {
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) {
     final svg = xml.getElement('svg');
     final painter = _tp;

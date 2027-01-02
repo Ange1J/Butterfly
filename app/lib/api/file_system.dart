@@ -15,6 +15,7 @@ import 'package:idb_shim/idb.dart';
 import 'package:lw_file_system/lw_file_system.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:synchronized/synchronized.dart';
 
 import 'connection_encryption.dart';
 
@@ -66,9 +67,7 @@ Future<String> Function(ExternalStorage? storage) _getRemoteDirectory(
         storage is! RemoteStorage,
   );
   if (storage != null) {
-    final bytes = utf8.encode(storage.identifier);
-    final directory = base64.encode(bytes);
-    path += '/Remotes/$directory';
+    path += '/Remotes/${storage.encodeIdentifier()}';
   }
   path += '/$subDirectory';
   return path;
@@ -87,6 +86,7 @@ typedef _UserPacksResult = ({
 });
 
 class _InvalidatingPackFileSystem extends TypedKeyFileSystem<NoteData> {
+  final String storageKey;
   final void Function(PackFileSystem system) onInvalidate;
 
   _InvalidatingPackFileSystem(
@@ -95,13 +95,18 @@ class _InvalidatingPackFileSystem extends TypedKeyFileSystem<NoteData> {
     required super.onEncode,
     required super.onDecode,
     super.onCreate,
+    required this.storageKey,
     required this.onInvalidate,
   }) : super.raw();
 
   @override
-  Future<void> updateFile(String key, NoteData data) async {
+  Future<void> updateFile(
+    String key,
+    NoteData data, {
+    bool createOnly = false,
+  }) async {
     try {
-      await super.updateFile(key, data);
+      await super.updateFile(key, data, createOnly: createOnly);
     } finally {
       onInvalidate(this);
     }
@@ -135,32 +140,29 @@ class _InvalidatingPackFileSystem extends TypedKeyFileSystem<NoteData> {
   }
 }
 
-Future<FileSystemEntity<NoteFile>?> renameDocumentAsset(
-  DocumentFileSystem fileSystem,
-  SettingsCubit settingsCubit,
-  FileSystemEntity<NoteFile> asset,
-  String name,
-) async {
-  var path = fileSystem.convertNameToFileSystem(
-    name: name,
-    suffix: asset is FileSystemFile<NoteFile> && asset.fileExtension.isNotEmpty
-        ? '.${asset.fileExtension}'
-        : null,
-    directory: asset.location.parent,
-  );
-  if (fileSystem.normalizePath(path) == fileSystem.normalizePath(asset.path)) {
-    return asset;
+const _documentStatesDirectory = 'DocumentStates';
+final _contentKey = RegExp(r'^/content/[0-9a-f]{64}$');
+
+bool isRemoteDocumentStateKey(String path) {
+  const prefix = '/path/';
+  if (!path.startsWith(prefix)) return _contentKey.hasMatch(path);
+  final key = path.substring(prefix.length);
+  try {
+    // Older clients also encoded the connection name before the document path.
+    final bytes = base64Url.decode(key);
+    return base64Url.encode(bytes) == key && utf8.decode(bytes).contains(':/');
+  } on FormatException {
+    return false;
   }
-  path = await fileSystem.findAvailableName(path);
-  final renamed = await fileSystem.moveAsset(asset.path, path);
-  if (renamed == null) return null;
-  await settingsCubit.moveAssetReferences(
-    asset.location,
-    renamed.location,
-    directory: asset is FileSystemDirectory<NoteFile>,
-  );
-  return renamed;
 }
+
+bool _isStateChange(SyncOperation op) =>
+    op.destination == null &&
+    switch (op.type) {
+      .update || .delete => isRemoteDocumentStateKey(op.path),
+      .createDir => op.path == '/path' || op.path == '/content',
+      .move => false,
+    };
 
 const kCorePackFileName = 'Core.bfly';
 
@@ -181,7 +183,21 @@ String getPackDisplayName(NoteData? pack, String fileName) {
       : normalized;
 }
 
-final PasswordStorage passwordStorage = SecureStoragePasswordStorage();
+String? documentConnectionKey(ExternalStorage? storage) => switch (storage) {
+  RemoteStorage() =>
+    '${storage.connectionKey}:${storage.paths['documents'] ?? ''}',
+  LocalStorage() => storage.getFullPath('documents'),
+  null => null,
+};
+
+final passwordStorage = SecureStoragePasswordStorage();
+
+Future<void> loadConnectionPasswords(Iterable<ExternalStorage> connections) =>
+    Future.wait([
+      for (final storage in connections.whereType<RemoteStorage>())
+        passwordStorage.migrate(storage),
+      connectionEncryptionPasswordStorage.preload(connections),
+    ]);
 
 Future<NoteData?> loadFileSystemNoteData(
   DocumentFileSystem documentSystem,
@@ -202,6 +218,53 @@ Future<NoteData?> loadFileSystemNoteData(
   return data?.isValid ?? false ? data : null;
 }
 
+Future<void> renameTemplate(
+  TemplateFileSystem system,
+  SettingsCubit settings,
+  FavoriteLocation location,
+  String name,
+) async {
+  name = name.trim();
+  if (name.isEmpty) return;
+  final source = location.path;
+  // Use the latest template, not the snapshot displayed by the dialog.
+  final original = await system.fileSystem.getFile(source);
+  if (original == null) throw StateError('Missing template: $source');
+  final template = system.onDecode(original);
+  final metadata = template.getMetadata();
+  if (metadata == null) throw FormatException('Invalid template: $source');
+  if (metadata.name == name) return;
+  final updated = template.setMetadata(metadata.copyWith(name: name));
+  final target = system.convertNameToFileSystem(
+    directory: location.toLocation().parent,
+    name: name,
+    suffix: '.bfly',
+  );
+  final remote = system.remoteSystem;
+  final String created;
+  if (remote == null) {
+    created = await system.createFile(target, updated);
+  } else {
+    // A queued upload alone is not enough to safely remove the old key.
+    created = await system.findAvailableKey(system.normalizePath(target));
+    final data = system.onCreate?.call(updated) ?? updated;
+    await remote.updateFile(
+      created + system.config.keySuffix,
+      system.onEncode(data),
+      forceSync: true,
+      createOnly: true,
+    );
+  }
+  if (!listEquals(original, await system.fileSystem.getFile(source))) {
+    throw StateError('Template changed during rename: $source');
+  }
+  await system.deleteFile(source);
+  await settings.moveTemplateReferences(
+    location,
+    system.normalizeRelativePath(created),
+  );
+}
+
 class ButterflyFileSystem {
   // ignore: unused_field
   final BuildContext _context;
@@ -212,9 +275,11 @@ class ButterflyFileSystem {
       _documentStateConfig,
       _backupConfig;
 
-  final _documentCache = <String, DocumentFileSystem>{};
-  final _templateCache = <String, TemplateFileSystem>{};
-  final _packCache = <String, PackFileSystem>{};
+  final _documentCache = <ExternalStorage?, DocumentFileSystem>{};
+  final _templateCache = <ExternalStorage?, TemplateFileSystem>{};
+  final _packEditLocks = Expando<Lock>();
+  final _disabledPackSystems = Expando<bool>();
+  final _packCache = <ExternalStorage?, PackFileSystem>{};
   final _userPacksCache = <PackFileSystem, List<FileSystemFile<NoteData>>>{};
   final _userPacksPending = <PackFileSystem, Future<_UserPacksResult>>{};
   final _coreAndUserPacksCache = <PackFileSystem, List<(String, NoteData)>>{};
@@ -224,8 +289,8 @@ class ButterflyFileSystem {
       <PackFileSystem, Map<PackAssetLocation, FutureOr<Tool?>>>{};
   final _toolPresetPackNames = <PackFileSystem, Map<String, String>>{};
   final _packSystemStorageKeys = <PackFileSystem, String>{};
-  final _documentStateCache = <String, DocumentStateFileSystem>{};
-  final _backupCache = <String, DirectoryFileSystem>{};
+  final _documentStateCache = <ExternalStorage?, DocumentStateFileSystem>{};
+  final _backupCache = <ExternalStorage?, DirectoryFileSystem>{};
   StreamSubscription<ButterflySettings>? _settingsSubscription;
   final _documentClosed = StreamController<void>.broadcast();
 
@@ -241,6 +306,7 @@ class ButterflyFileSystem {
         storeName: 'documents',
         variant: 'documents',
         getDirectory: getButterflyDocumentsDirectory,
+        scopeRemoteCache: true,
         database: _database,
         databaseVersion: _databaseVersion,
         onDatabaseUpgrade: _upgradeDatabase,
@@ -262,6 +328,7 @@ class ButterflyFileSystem {
         storeName: 'templates',
         variant: 'templates',
         getDirectory: _getRemoteDirectory('Templates'),
+        scopeRemoteCache: true,
         database: _database,
         databaseVersion: _databaseVersion,
         onDatabaseUpgrade: _upgradeDatabase,
@@ -272,6 +339,7 @@ class ButterflyFileSystem {
         storeName: 'packs',
         variant: 'packs',
         getDirectory: _getRemoteDirectory('Packs'),
+        scopeRemoteCache: true,
         database: _database,
         databaseVersion: _databaseVersion,
         onDatabaseUpgrade: _upgradeDatabase,
@@ -281,7 +349,12 @@ class ButterflyFileSystem {
         passwordStorage: passwordStorage,
         storeName: 'documentstates',
         variant: 'documentstates',
-        getDirectory: _getRemoteDirectory('DocumentStates'),
+        getDirectory: _getRemoteDirectory(_documentStatesDirectory),
+        scopeRemoteCache: true,
+        migrateFromRemoteRoot: (
+          directory: _documentStatesDirectory,
+          accepts: _isStateChange,
+        ),
         database: _database,
         databaseVersion: _databaseVersion,
         onDatabaseUpgrade: _upgradeDatabase,
@@ -291,6 +364,7 @@ class ButterflyFileSystem {
         storeName: 'backups',
         variant: 'backups',
         getDirectory: _getRemoteDirectory('Backups'),
+        scopeRemoteCache: true,
         database: _database,
         databaseVersion: _databaseVersion,
         onDatabaseUpgrade: _upgradeDatabase,
@@ -302,23 +376,15 @@ class ButterflyFileSystem {
     var previousState = settingsCubit.state;
     _settingsSubscription = settingsCubit.stream.listen((state) {
       if (state == previousState) return;
-      final previousRemotes = {
-        for (final remote in previousState.connections)
-          remote.identifier: remote,
-      };
-      final currentRemotes = {
-        for (final remote in state.connections) remote.identifier: remote,
-      };
-      for (final entry in previousRemotes.entries) {
-        if (!currentRemotes.containsKey(entry.key) ||
-            currentRemotes[entry.key] != entry.value) {
-          removeCachedFileSystem(entry.value);
-        }
+      final previousRemotes = previousState.connections.toSet();
+      final currentRemotes = state.connections.toSet();
+      final removedRemotes = previousRemotes.difference(currentRemotes);
+      for (final remote in removedRemotes) {
+        removeCachedFileSystem(remote);
       }
-      for (final entry in currentRemotes.entries) {
-        if (!previousRemotes.containsKey(entry.key)) {
-          invalidatePackStorage(entry.value);
-        }
+      final addedRemotes = currentRemotes.difference(previousRemotes);
+      for (final remote in addedRemotes) {
+        invalidatePackStorage(remote);
       }
       if (previousState.documentPath != state.documentPath) {
         removeCachedFileSystem(null);
@@ -409,8 +475,6 @@ class ButterflyFileSystem {
     }
   }
 
-  String _cacheKey(ExternalStorage? storage) => storage?.identifier ?? '';
-
   TypedDirectoryFileSystem<NoteFile> buildDocumentSystem([
     ExternalStorage? storage,
     bool forceRecreate = false,
@@ -418,9 +482,8 @@ class ButterflyFileSystem {
     if (storage?.paths[_documentConfig.currentPathVariant] == '') {
       return DocumentFileSystem.disabled(_documentConfig);
     }
-    final key = _cacheKey(storage);
     if (!forceRecreate) {
-      final cached = _documentCache[key];
+      final cached = _documentCache[storage];
       if (cached != null) return cached;
     }
     final system = TypedDirectoryFileSystem<NoteFile>.build(
@@ -434,7 +497,7 @@ class ButterflyFileSystem {
       storage: storage,
       useAndroidSaf: true,
     );
-    _documentCache[key] = system;
+    _documentCache[storage] = system;
     return system;
   }
 
@@ -452,9 +515,8 @@ class ButterflyFileSystem {
     if (storage?.paths[_templateConfig.currentPathVariant] == '') {
       return TemplateFileSystem.disabled(_templateConfig);
     }
-    final key = _cacheKey(storage);
     if (!forceRecreate) {
-      final cached = _templateCache[key];
+      final cached = _templateCache[storage];
       if (cached != null) return cached;
     }
     final system = TypedKeyFileSystem.build(
@@ -465,9 +527,11 @@ class ButterflyFileSystem {
       storage: _cacheAllStorage(storage, _templateConfig.variant),
       useAndroidSaf: true,
     );
-    _templateCache[key] = system;
+    _templateCache[storage] = system;
     return system;
   }
+
+  String _storageKey(ExternalStorage? storage) => storage?.identifier ?? '';
 
   bool _isPackSystemDisabled(ExternalStorage? storage) =>
       storage?.paths[_packConfig.currentPathVariant] == '';
@@ -477,19 +541,21 @@ class ButterflyFileSystem {
     bool forceRecreate = false,
   ]) {
     if (_isPackSystemDisabled(storage)) {
-      return PackFileSystem.disabled(_packConfig);
+      final disabled = PackFileSystem.disabled(_packConfig);
+      _disabledPackSystems[disabled] = true;
+      return disabled;
     }
-    final key = _cacheKey(storage);
+    final normalized = _cacheAllStorage(storage, _packConfig.variant);
     if (!forceRecreate) {
-      final cached = _packCache[key];
+      final cached = _packCache[normalized];
       if (cached != null) return cached;
     } else {
-      final previous = _packCache[key];
+      final previous = _packCache[normalized];
       if (previous != null) _invalidatePackSystem(previous);
     }
     final keySystem = KeyFileSystem.fromPlatform(
       _packConfig,
-      storage: _cacheAllStorage(storage, _packConfig.variant),
+      storage: normalized,
       useAndroidSaf: true,
     );
     final system = _InvalidatingPackFileSystem(
@@ -498,9 +564,13 @@ class ButterflyFileSystem {
       onEncode: encodeNoteData,
       onDecode: (data) => decodeConnectionNoteData(storage, data),
       onCreate: (data) => addConnectionPasswordToNoteData(storage, data),
-      onInvalidate: _invalidatePackSystem,
+      storageKey: _storageKey(storage),
+      onInvalidate: (system) {
+        _invalidatePackSystem(system);
+        invalidatePackStorage(storage);
+      },
     );
-    _packCache[key] = system;
+    _packCache[normalized] = system;
     return system;
   }
 
@@ -508,10 +578,14 @@ class ButterflyFileSystem {
     ExternalStorage? storage,
     bool forceRecreate = false,
   ]) {
-    final key = _cacheKey(storage);
+    final key = storage;
     if (!forceRecreate) {
       final cached = _documentStateCache[key];
       if (cached != null) return cached;
+    }
+    final variant = _documentStateConfig.currentPathVariant;
+    if (storage is RemoteStorage && (storage.paths[variant] ?? '').isEmpty) {
+      storage = storage.copyWith.paths.put(variant, _documentStatesDirectory);
     }
     final system = TypedKeyFileSystem.build(
       _documentStateConfig,
@@ -528,9 +602,8 @@ class ButterflyFileSystem {
     ExternalStorage storage, {
     bool forceRecreate = false,
   }) {
-    final key = _cacheKey(storage);
     if (!forceRecreate) {
-      final cached = _backupCache[key];
+      final cached = _backupCache[storage];
       if (cached != null) return cached;
     }
     final backupStorage = storage.copyWith(
@@ -542,7 +615,7 @@ class ButterflyFileSystem {
       useIsolates: true,
       useAndroidSaf: true,
     );
-    _backupCache[key] = system;
+    _backupCache[storage] = system;
     return system;
   }
 
@@ -589,6 +662,7 @@ class ButterflyFileSystem {
       await fileSystem.createFile(fileName, pack);
     } finally {
       _invalidatePackSystem(fileSystem);
+      invalidatePackStorage(storage);
     }
     final files = await getUserPacks(storage);
     return files
@@ -686,7 +760,25 @@ class ButterflyFileSystem {
     if (cached != null) return Future.value(cached);
     return _getUserPacksEntry(
       system,
-      _cacheKey(storage),
+      _storageKey(storage),
+    ).then((result) => result.files);
+  }
+
+  Future<List<FileSystemFile<NoteData>>> getUserPacksForSystem(
+    PackFileSystem system,
+  ) {
+    if (_disabledPackSystems[system] == true) {
+      return Future.value(const <FileSystemFile<NoteData>>[]);
+    }
+    final cached = _userPacksCache[system];
+    if (cached != null) return Future.value(cached);
+    final storageKey = system is _InvalidatingPackFileSystem
+        ? system.storageKey
+        : _packSystemStorageKeys[system] ??
+              _storageKey(system.storage ?? system.remoteSystem?.storage);
+    return _getUserPacksEntry(
+      system,
+      storageKey,
     ).then((result) => result.files);
   }
 
@@ -705,38 +797,33 @@ class ButterflyFileSystem {
     return null;
   }
 
+  NoteData _userCorePack(NoteData? pack, NoteData core) {
+    if (pack == null) {
+      final empty = NoteData(Archive(), parent: core);
+      final metadata = core.getMetadata();
+      return metadata == null ? empty : empty.setMetadata(metadata);
+    }
+    final migrated = DocumentDefaults.migrateCoreToolPresets(pack);
+    return NoteData(migrated.archive, state: migrated.state, parent: core);
+  }
+
   Future<List<(String, NoteData)>> _buildCoreAndUserPacks(
     List<FileSystemFile<NoteData>> files,
   ) async {
     final corePack = await DocumentDefaults.getCorePack();
-    NoteData createUserCorePack() {
-      var pack = NoteData(Archive(), parent: corePack);
-      final metadata = corePack.getMetadata();
-      if (metadata != null) {
-        pack = pack.setMetadata(metadata);
-      }
-      return pack;
-    }
-
     final packs = <(String, NoteData)>[];
     (String, NoteData)? userCorePack;
     for (final file in files) {
       final pack = file.data!;
       final item = (file.pathWithoutLeadingSlash, pack);
       if (item.$1 == kCorePackFileName) {
-        userCorePack = (
-          item.$1,
-          NoteData(
-            DocumentDefaults.migrateCoreToolPresets(pack).archive,
-            parent: corePack,
-          ),
-        );
+        userCorePack = (item.$1, _userCorePack(pack, corePack));
       } else {
         packs.add(item);
       }
     }
     return List<(String, NoteData)>.unmodifiable([
-      userCorePack ?? (kCorePackFileName, createUserCorePack()),
+      userCorePack ?? (kCorePackFileName, _userCorePack(null, corePack)),
       ...packs,
     ]);
   }
@@ -753,7 +840,7 @@ class ButterflyFileSystem {
     final pending = _coreAndUserPacksPending[system];
     if (pending != null) return pending;
 
-    final storageKey = _cacheKey(storage);
+    final storageKey = _storageKey(storage);
     _packSystemStorageKeys[system] = storageKey;
     late final Future<List<(String, NoteData)>> loading;
     loading = _getUserPacksEntry(system, storageKey)
@@ -791,19 +878,43 @@ class ButterflyFileSystem {
     ExternalStorage? storage,
   ]) => findPack((pack) => pack.getNamedPalettes().firstOrNull, storage);
 
-  Future<void> updatePack(PackAssetLocation location, NoteData newPack) async {
-    final system = buildDefaultPackSystem();
-    await system.initialize();
-    final existing = await system.getFile(location.namespace);
-    try {
-      if (existing == null) {
-        await system.createFile(location.namespace, newPack);
-      } else {
-        await system.updateFile(location.namespace, newPack);
+  Future<NoteData?> updatePack(
+    PackAssetLocation location,
+    NoteData? Function(NoteData existing) edit, {
+    PackFileSystem? system,
+  }) {
+    // A pin, preset and component can all change the same archive.
+    final defaultStorage = system == null
+        ? settingsCubit.state.getDefaultRemote()
+        : null;
+    final store = system ?? buildPackSystem(defaultStorage);
+    final fallbackStorageKey = system == null
+        ? _storageKey(defaultStorage)
+        : null;
+    final lock = _packEditLocks[store] ??= Lock();
+    return lock.synchronized(() async {
+      await store.initialize();
+      final existing = await store.getFile(location.namespace);
+      final current = location.namespace == kCorePackFileName
+          ? _userCorePack(existing, await DocumentDefaults.getCorePack())
+          : existing;
+      if (current == null) return null;
+      final updated = edit(current);
+      if (updated == null) return null;
+      try {
+        if (existing == null) {
+          await store.createFile(location.namespace, updated);
+        } else {
+          await store.updateFile(location.namespace, updated);
+        }
+      } finally {
+        _invalidatePackSystemAndStorage(
+          store,
+          fallbackStorageKey: fallbackStorageKey,
+        );
       }
-    } finally {
-      _invalidatePackSystem(system);
-    }
+      return updated;
+    });
   }
 
   /// Returns loaded presets synchronously and shares pending loads.
@@ -817,7 +928,7 @@ class ButterflyFileSystem {
       );
     }
     final system = buildDefaultPackSystem();
-    _packSystemStorageKeys[system] = _cacheKey(defaultRemote);
+    _packSystemStorageKeys[system] = _storageKey(defaultRemote);
     final cache = _toolPresetCache.putIfAbsent(system, () => {});
     if (cache.containsKey(location)) return cache[location];
 
@@ -877,12 +988,7 @@ class ButterflyFileSystem {
       pack = await system.getFile(location.namespace);
     }
     if (location.namespace == kCorePackFileName) {
-      pack = NoteData(
-        pack == null
-            ? Archive()
-            : DocumentDefaults.migrateCoreToolPresets(pack).archive,
-        parent: await DocumentDefaults.getCorePack(),
-      );
+      pack = _userCorePack(pack, await DocumentDefaults.getCorePack());
     }
     return (
       pack?.getToolPreset(location.key),
@@ -922,12 +1028,7 @@ class ButterflyFileSystem {
     _packSystemStorageKeys.remove(system);
   }
 
-  void invalidatePackStorage(ExternalStorage? storage) {
-    final key = _cacheKey(storage);
-    final cached = _packCache[key];
-    if (cached != null) {
-      _invalidatePackSystem(cached);
-    }
+  void _invalidatePackStorageKey(String key) {
     final matching = _packSystemStorageKeys.entries
         .where((entry) => entry.value == key)
         .map((entry) => entry.key)
@@ -935,6 +1036,34 @@ class ButterflyFileSystem {
     for (final system in matching) {
       _invalidatePackSystem(system);
     }
+  }
+
+  void _invalidatePackSystemAndStorage(
+    PackFileSystem system, {
+    String? fallbackStorageKey,
+  }) {
+    final trackedKey = _packSystemStorageKeys[system];
+    _invalidatePackSystem(system);
+    final storageKey =
+        trackedKey ??
+        (system is _InvalidatingPackFileSystem
+            ? system.storageKey
+            : switch (system.storage ?? system.remoteSystem?.storage) {
+                final storage? => _storageKey(storage),
+                null => fallbackStorageKey,
+              });
+    if (storageKey != null) {
+      _invalidatePackStorageKey(storageKey);
+    }
+  }
+
+  void invalidatePackStorage(ExternalStorage? storage) {
+    final normalized = _cacheAllStorage(storage, _packConfig.variant);
+    final cached = _packCache[normalized];
+    if (cached != null) {
+      _invalidatePackSystem(cached);
+    }
+    _invalidatePackStorageKey(_storageKey(storage));
   }
 
   void invalidatePacks() {
@@ -960,18 +1089,16 @@ class ButterflyFileSystem {
   }
 
   void removeCachedDocumentSystem(ExternalStorage? storage) {
-    final key = _cacheKey(storage);
-    _documentCache.remove(key);
+    _documentCache.remove(storage);
   }
 
   void removeCachedTemplateSystem(ExternalStorage? storage) {
-    final key = _cacheKey(storage);
-    _templateCache.remove(key);
+    _templateCache.remove(storage);
   }
 
   void removeCachedPackSystem(ExternalStorage? storage) {
-    final key = _cacheKey(storage);
-    final removed = _packCache.remove(key);
+    final normalized = _cacheAllStorage(storage, _packConfig.variant);
+    final removed = _packCache.remove(normalized);
     if (removed != null) {
       _invalidatePackSystem(removed);
     }
@@ -979,13 +1106,11 @@ class ButterflyFileSystem {
   }
 
   void removeCachedDocumentStateSystem(ExternalStorage? storage) {
-    final key = _cacheKey(storage);
-    _documentStateCache.remove(key);
+    _documentStateCache.remove(storage);
   }
 
   void removeCachedBackupSystem(ExternalStorage? storage) {
-    final key = _cacheKey(storage);
-    _backupCache.remove(key);
+    _backupCache.remove(storage);
   }
 
   void removeCachedFileSystem(ExternalStorage? storage) {

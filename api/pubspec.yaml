@@ -1,20 +1,20 @@
 name: butterfly_api
 description: The Linwood Butterfly API
-version: 2.6.6-rc.0
+version: 2.6.2-rc.2
 publish_to: none
 
 environment:
   sdk: ">=3.13.0 <4.0.0"
 
 dependencies:
-  archive: ^4.8.0
+  archive: ^4.8.3
   collection: ^1.19.1
-  crypto: ^3.0.7
+  crypto: ^3.0.8
   freezed_annotation: ^3.1.0
   json_annotation: ^4.12.0
-  replay_bloc: ^0.3.0
+  replay_bloc: ^0.3.1
   rxdart: ^0.28.0
-  uuid: ^4.6.0
+  uuid: ^4.7.0
   xml: ^7.0.1
   lw_file_system_api:
     git:
@@ -25,11 +25,11 @@ dependencies:
     git:
       url: https://github.com/LinwoodDev/dart_pkgs.git
       path: packages/dart_leap
-      ref: cbdc0d80a84094f6e93c24e162bb061d7bc040b2
+      ref: 43c2daad300baa59d6da2fbbfc41094fe4be674a
 
 dev_dependencies:
-  test: ^1.33.0
-  json_serializable: ^6.14.1
-  build_runner: ^2.16.2
-  freezed: ^4.0.2
+  test: ^1.34.0
+  json_serializable: ^6.15.2
+  build_runner: ^2.17.2
+  freezed: ^4.0.3
   lints: ^6.1.0

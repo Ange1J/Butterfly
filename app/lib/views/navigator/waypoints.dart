@@ -11,6 +11,22 @@ import '../../dialogs/delete.dart';
 import '../../widgets/editable_list_tile.dart';
 import '../../widgets/reorderable_list_item.dart';
 
+String? _validateWaypointName(
+  BuildContext context,
+  String? name, {
+  String? oldName,
+}) {
+  if (name == null || name.trim().isEmpty) {
+    return LeapLocalizations.of(context).shouldNotEmpty;
+  }
+  if (name != oldName &&
+      context.read<DocumentBloc>().state.page?.getWaypointByName(name) !=
+          null) {
+    return LeapLocalizations.of(context).alreadyExists;
+  }
+  return null;
+}
+
 class WaypointsView extends StatefulWidget {
   final VoidCallback? onNavigate;
 
@@ -35,6 +51,7 @@ class _WaypointsViewState extends State<WaypointsView> {
       builder: (context, transform) {
         return BlocBuilder<DocumentBloc, DocumentState>(
           buildWhen: (previous, current) =>
+              previous.pageName != current.pageName ||
               previous.page?.waypoints != current.page?.waypoints,
           builder: (context, state) => Column(
             crossAxisAlignment: .stretch,
@@ -59,17 +76,22 @@ class _WaypointsViewState extends State<WaypointsView> {
                       if (state is! DocumentLoadSuccess) {
                         return const SizedBox.shrink();
                       }
-                      Waypoint origin = state.page.getOriginWaypoint();
-                      final waypoints = state.page.waypoints
-                          .where(
-                            (e) =>
-                                e.name != Waypoint.defaultOrigin.name &&
-                                (e.name?.toLowerCase().contains(
-                                      _searchController.text.toLowerCase(),
-                                    ) ??
-                                    true),
-                          )
-                          .toList();
+                      final origin = state.page.getOriginWaypoint();
+                      final search = _searchController.text.toLowerCase();
+                      final waypoints = state.page.waypoints;
+                      final visible = [
+                        for (final (index, waypoint) in waypoints.indexed)
+                          if (waypoint.name case final name?
+                              when name.toLowerCase().contains(search))
+                            index,
+                      ];
+                      // Name-based events target only the first matching
+                      // destination in older notes with repeated names.
+                      final names = <String?>{};
+                      final duplicates = {
+                        for (final index in visible)
+                          if (!names.add(waypoints[index].name)) index,
+                      };
                       return Stack(
                         children: [
                           ListView(
@@ -151,16 +173,12 @@ class _WaypointsViewState extends State<WaypointsView> {
                                                     WaypointChanged(
                                                       origin.name,
                                                       Waypoint.defaultOrigin,
-                                                      pageName: context
-                                                          .read<DocumentBloc>()
-                                                          .state
-                                                          .pageName,
+                                                      pageName: state.pageName,
                                                     ),
                                                   );
                                                   Navigator.of(context).pop();
-                                                  final state = bloc.state;
-                                                  if (state
-                                                      is! DocumentLoadSuccess) {
+                                                  if (bloc.state.pageName !=
+                                                      state.pageName) {
                                                     return;
                                                   }
                                                   bloc.transformCubit
@@ -189,7 +207,7 @@ class _WaypointsViewState extends State<WaypointsView> {
                                 physics: const NeverScrollableScrollPhysics(),
                                 shrinkWrap: true,
                                 buildDefaultDragHandles: false,
-                                itemCount: waypoints.length,
+                                itemCount: visible.length,
                                 // Workaround for https://github.com/flutter/flutter/issues/187162. Remove once the issue is fixed.
                                 proxyDecorator: (context, index, animation) {
                                   return AnimatedBuilder(
@@ -204,44 +222,59 @@ class _WaypointsViewState extends State<WaypointsView> {
                                       );
                                     },
                                     child: ListTile(
-                                      title: Text(waypoints[index].name ?? ''),
+                                      title: Text(
+                                        waypoints[visible[index]].name ?? '',
+                                      ),
                                     ),
                                   );
                                 },
                                 onReorderItem: (oldIndex, newIndex) =>
                                     context.read<DocumentBloc>().add(
                                       WaypointReordered(
-                                        waypoints[oldIndex].name,
-                                        newIndex,
-                                        pageName: context
-                                            .read<DocumentBloc>()
-                                            .state
-                                            .pageName,
+                                        waypoints[visible[oldIndex]].name,
+                                        visible[newIndex],
+                                        pageName: state.pageName,
                                       ),
                                     ),
                                 itemBuilder: (BuildContext context, int index) {
-                                  final waypoint = waypoints[index];
+                                  final waypoint = waypoints[visible[index]];
+                                  void navigate() {
+                                    context
+                                        .read<TransformCubit>()
+                                        .teleportToWaypoint(waypoint);
+                                    context.read<DocumentBloc>().bake();
+                                    widget.onNavigate?.call();
+                                  }
+
+                                  if (duplicates.contains(visible[index])) {
+                                    return ListTile(
+                                      key: ValueKey((waypoint.name, index)),
+                                      title: Text(waypoint.name ?? ''),
+                                      subtitle: Text(
+                                        LeapLocalizations.of(context)
+                                            .alreadyExists,
+                                      ),
+                                      onTap: navigate,
+                                    );
+                                  }
                                   return ReorderableListItem(
                                     key: ValueKey(waypoint.name ?? ''),
                                     index: index,
                                     child: EditableListTile(
                                       initialValue: waypoint.name,
-                                      onTap: () {
-                                        context
-                                            .read<TransformCubit>()
-                                            .teleportToWaypoint(waypoint);
-                                        context.read<DocumentBloc>().bake();
-                                        widget.onNavigate?.call();
-                                      },
+                                      validator: (value) =>
+                                          _validateWaypointName(
+                                            context,
+                                            value,
+                                            oldName: waypoint.name,
+                                          ),
+                                      onTap: navigate,
                                       onSaved: (value) =>
                                           context.read<DocumentBloc>().add(
                                             WaypointChanged(
                                               waypoint.name,
                                               waypoint.copyWith(name: value),
-                                              pageName: context
-                                                  .read<DocumentBloc>()
-                                                  .state
-                                                  .pageName,
+                                              pageName: state.pageName,
                                             ),
                                           ),
                                       selected:
@@ -287,10 +320,7 @@ class _WaypointsViewState extends State<WaypointsView> {
                                               context.read<DocumentBloc>().add(
                                                 WaypointRemoved(
                                                   waypoint.name,
-                                                  pageName: context
-                                                      .read<DocumentBloc>()
-                                                      .state
-                                                      .pageName,
+                                                  pageName: state.pageName,
                                                 ),
                                               );
                                             }
@@ -358,6 +388,7 @@ class _WaypointCreateDialogState extends State<WaypointCreateDialog> {
   bool _replacing = false;
   bool _saveScale = false;
   final TextEditingController _nameController = .new();
+  final _nameKey = GlobalKey<FormFieldState<String>>();
 
   @override
   void initState() {
@@ -384,8 +415,11 @@ class _WaypointCreateDialogState extends State<WaypointCreateDialog> {
         mainAxisSize: .min,
         children: [
           if (!_replacing) ...[
-            TextField(
+            TextFormField(
+              key: _nameKey,
               controller: _nameController,
+              validator: (name) => _validateWaypointName(context, name),
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               autofocus: true,
               decoration: InputDecoration(
                 filled: true,
@@ -413,25 +447,29 @@ class _WaypointCreateDialogState extends State<WaypointCreateDialog> {
             final bloc = context.read<DocumentBloc>();
             final state = bloc.state;
             if (state is! DocumentLoadSuccess) return;
+            if (!_replacing && !_nameKey.currentState!.validate()) return;
             final transform = bloc.transformCubit.state;
             final String? name = _replacing
                 ? widget.waypoint!.name
                 : _nameController.text;
 
+            final waypoint = Waypoint(
+              name,
+              transform.position.toPoint(),
+              _saveScale ? transform.size : null,
+            );
             bloc.add(
-              WaypointChanged(
-                name,
-                Waypoint(
-                  name,
-                  transform.position.toPoint(),
-                  _saveScale ? transform.size : null,
-                ),
-                pageName: context.read<DocumentBloc>().state.pageName,
-              ),
+              _replacing
+                  ? WaypointChanged(name, waypoint, pageName: state.pageName)
+                  : WaypointCreated(waypoint, pageName: state.pageName),
             );
             Navigator.of(context).pop();
           },
-          child: Text(LeapLocalizations.of(context).create),
+          child: Text(
+            _replacing
+                ? AppLocalizations.of(context).replace
+                : LeapLocalizations.of(context).create,
+          ),
         ),
       ],
     );

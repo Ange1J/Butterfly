@@ -109,6 +109,7 @@ class const PersistedNavigatorState({
 sealed class PersistedLayerState with _$PersistedLayerState {
   const factory PersistedLayerState({
     @Default('') String currentLayer,
+    @Default({}) Map<String, String> pageLayers,
     @Default('') String currentCollection,
     @Default({}) Set<String> invisibleLayers,
   }) = _PersistedLayerState;
@@ -170,11 +171,13 @@ Uint8List encodePersistedDocumentState(PersistedDocumentState state) =>
 
 PersistedDocumentState decodePersistedDocumentState(Uint8List bytes) {
   final decoded = json.decode(utf8.decode(bytes));
-  if (decoded is Map<String, dynamic>) {
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('Invalid persisted document state');
+  }
+  try {
     return PersistedDocumentState.fromJson(decoded);
+  } on TypeError catch (error) {
+    // Generated field casts can fail even when the JSON itself is valid.
+    throw FormatException('Invalid persisted document state: $error');
   }
-  if (decoded is Map) {
-    return PersistedDocumentState.fromJson(decoded.cast<String, dynamic>());
-  }
-  throw const FormatException('Invalid persisted document state');
 }

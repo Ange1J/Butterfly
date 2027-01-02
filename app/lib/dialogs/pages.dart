@@ -4,13 +4,52 @@ import 'package:butterfly/src/generated/i18n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+/// Older notes may assign the same document number to several pages.
+/// Those pages can still be selected individually by ID.
+class PageNumberLookup {
+  final _ids = <int, String>{};
+
+  PageNumberLookup(Iterable<(String, int)> pages) {
+    final seen = <int>{};
+    for (final (id, index) in pages) {
+      if (seen.add(index)) {
+        _ids[index] = id;
+      } else {
+        _ids.remove(index);
+      }
+    }
+  }
+
+  List<String>? parse(String value) {
+    final indexes = parsePageSelection(
+      value,
+      _ids.isEmpty ? 0 : _ids.keys.reduce(math.max) + 1,
+      availableIndexes: _ids.keys.toSet(),
+    );
+    return indexes?.map((index) => _ids[index]!).toList();
+  }
+
+  String format(Set<String> selected) {
+    final indexes = [
+      for (final entry in _ids.entries)
+        if (selected.contains(entry.value)) entry.key,
+    ];
+    // Never display a range that only describes part of a manual selection.
+    return indexes.length == selected.length
+        ? formatPageSelection(indexes)
+        : '';
+  }
+}
+
 class SelectPagesDialog extends StatefulWidget {
   final List<(String name, String id)> pages;
+  final Map<String, int>? pageIndices;
   final Iterable<String> initialSelected;
 
   const SelectPagesDialog({
     super.key,
     required this.pages,
+    this.pageIndices,
     this.initialSelected = const [],
   });
 
@@ -20,13 +59,18 @@ class SelectPagesDialog extends StatefulWidget {
 
 class _SelectPagesDialogState extends State<SelectPagesDialog> {
   final Set<String> _selected = {};
+  late final PageNumberLookup _pageNumbers;
   late final TextEditingController _rangeController;
   String? _rangeError;
 
   @override
   void initState() {
     super.initState();
-    final pageIds = widget.pages.map((e) => e.$2).toSet();
+    _pageNumbers = PageNumberLookup([
+      for (final (index, page) in widget.pages.indexed)
+        (page.$2, _pageIndex(index)),
+    ]);
+    final pageIds = widget.pages.map((page) => page.$2).toSet();
     _selected.addAll(widget.initialSelected.where(pageIds.contains));
     _rangeController = TextEditingController();
     _syncRangeText();
@@ -38,27 +82,24 @@ class _SelectPagesDialogState extends State<SelectPagesDialog> {
     super.dispose();
   }
 
+  int _pageIndex(int index) =>
+      widget.pageIndices?[widget.pages[index].$2] ?? index;
+
   void _applyRange(String value) {
-    final selectedIndexes = parsePageSelection(value, widget.pages.length);
+    final ids = _pageNumbers.parse(value);
     setState(() {
-      if (selectedIndexes == null) {
+      _selected.clear();
+      if (ids == null) {
         _rangeError = AppLocalizations.of(context).error;
         return;
       }
       _rangeError = null;
-      _selected
-        ..clear()
-        ..addAll(selectedIndexes.map((index) => widget.pages[index].$2));
+      _selected.addAll(ids);
     });
   }
 
   void _syncRangeText() {
-    final selectedIndexes = widget.pages
-        .asMap()
-        .entries
-        .where((entry) => _selected.contains(entry.value.$2))
-        .map((entry) => entry.key);
-    final text = formatPageSelection(selectedIndexes);
+    final text = _pageNumbers.format(_selected);
     if (_rangeController.text == text) return;
     _rangeController.value = TextEditingValue(
       text: text,
@@ -166,7 +207,7 @@ class _SelectPagesDialogState extends State<SelectPagesDialog> {
                     return CheckboxListTile(
                       contentPadding: .zero,
                       title: Text(page.$1.isEmpty ? loc.page : page.$1),
-                      subtitle: Text(loc.pageIndex(index + 1)),
+                      subtitle: Text(loc.pageIndex(_pageIndex(index) + 1)),
                       value: _selected.contains(id),
                       onChanged: (v) {
                         _updateSelected(() {
@@ -191,7 +232,7 @@ class _SelectPagesDialogState extends State<SelectPagesDialog> {
           child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
         ),
         ElevatedButton(
-          onPressed: _selected.isEmpty
+          onPressed: _rangeError != null || _selected.isEmpty
               ? null
               : () => Navigator.pop(
                   context,
@@ -231,7 +272,11 @@ String _formatPageRange(int start, int end) {
   return first == last ? '$first' : '$first-$last';
 }
 
-List<int>? parsePageSelection(String value, int pageCount) {
+List<int>? parsePageSelection(
+  String value,
+  int pageCount, {
+  Set<int>? availableIndexes,
+}) {
   final normalized = value
       .trim()
       .replaceAll('[', '')
@@ -254,11 +299,11 @@ List<int>? parsePageSelection(String value, int pageCount) {
     final lower = start < end ? start : end;
     final upper = start < end ? end : start;
     for (var index = lower - 1; index < upper; index++) {
+      if (availableIndexes != null && !availableIndexes.contains(index)) {
+        return null;
+      }
       selected.add(index);
     }
   }
-  return List.generate(
-    pageCount,
-    (index) => index,
-  ).where(selected.contains).toList();
+  return selected.toList()..sort();
 }

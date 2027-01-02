@@ -283,10 +283,23 @@ class _AppBarTitleState extends State<_AppBarTitle> {
     final currentState = bloc.state;
     if (currentState is! DocumentLoadSuccess) return;
     if (area != null && areaName != null) {
+      if (!mounted || currentState.currentAreaName != areaName) return;
+      final name = submitted.trim();
+      if (name == areaName) return;
+      final error = defaultNameValidator(
+        context,
+        currentState.page.getAreaNames().toList(),
+      )(areaName)(name);
+      if (error != null) {
+        _areaController.text = areaName;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error)));
+        return;
+      }
       bloc.add(
         AreaChanged(
           areaName,
-          area.copyWith(name: submitted),
+          (currentState.currentArea ?? area).copyWith(name: name),
           false,
           currentState.pageName,
         ),
@@ -302,16 +315,14 @@ class _AppBarTitleState extends State<_AppBarTitle> {
     }
     final location = saveState.location;
     if (saveState.isCreating && (location.fileType?.isNote() ?? false)) {
-      final savedLocation = await controller.saveCubit.save(
-        bloc,
-        controller.networkingService,
+      final savedLocation = await bloc.save(
         location: location.copyWith(
           path: _titleFilePath(currentState, controller, submitted),
         ),
         name: submitted,
         force: true,
-        editorSessionCubit: controller.editorSessionCubit,
       );
+      if (savedLocation == null) return;
       if (!location.isEmpty &&
           !savedLocation.isEmpty &&
           (location.path != savedLocation.path ||
@@ -772,7 +783,7 @@ class MainPopupMenu extends StatelessWidget {
                               onPressed: () async {
                                 final router = GoRouter.of(context);
                                 final bloc = context.read<DocumentBloc>();
-                                await bloc.save();
+                                if (await bloc.save() == null) return;
                                 if (router.canPop()) {
                                   router.pop();
                                 } else {

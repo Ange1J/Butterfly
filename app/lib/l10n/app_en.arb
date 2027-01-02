@@ -407,7 +407,7 @@
   "templates": "Templates",
   "untitled": "Untitled",
   "createTemplate": "Create template",
-  "createTemplateContent": "Do you really want to create a template from this document? The original document will get deleted.",
+  "createTemplateContent": "Create a template from this document? You’ll keep the original document.",
   "fileName": "File name",
   "noteTitle": "Note title",
   "fileNameHint": "Characters that cannot be used in file names are replaced with underscores.",
@@ -587,6 +587,18 @@
   "invertSelection": "Invert selection",
   "errorWhileImporting": "Error while importing",
   "errorWhileImportingContent": "An error occurred while importing the file",
+  "noteSaveFailed": "Could not save your changes. Try again before closing the note.",
+  "noteCreationFailed": "Could not create the note.",
+  "assetRenameFailed": "Could not rename the file or folder.",
+  "noteNotFound": "Could not find the note “{path}”.",
+  "@noteNotFound": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "Notes/Meeting.bfly"
+      }
+    }
+  },
   "showDetails": "Show details",
   "hideDetails": "Hide details",
   "error": "Error",
@@ -1415,6 +1427,10 @@
   "@edgePanAreaSwitching": {
     "description": "Switch areas when you pan near the edge of the canvas"
   },
+  "infiniteZoom": "Infinite zoom",
+  "@infiniteZoom": {
+    "description": "Allow zooming beyond the standard maximum"
+  },
   "useAndroidSaf": "Use Android SAF",
   "exact": "Exact",
   "@exact": {
@@ -1705,6 +1721,7 @@
       }
     }
   },
+  "webManualSaveDescription": "Save local notes manually in the web app. Autosave is off because saving can briefly interrupt editing.",
   "autosaveEnabledDescription": "Saves changes automatically as you work.",
   "autosaveDelayedDescription": "Saves changes automatically after the selected delay.",
   "autosaveShowButtonDescription": "Saves automatically and also keeps the save button visible.",
@@ -1715,8 +1732,9 @@
   "onStartupNewNoteDescription": "Creates a new note when Butterfly starts.",
   "floatingEditor": "Floating editor",
   "floatingEditorDescription": "Floats the editor controls over the canvas on wide screens.",
-  "smoothNavigationDescription": "Makes panning and zooming feel smoother by simplifying the canvas while it is moving.",
+  "smoothNavigationDescription": "Smooths scrolling and zooming with the mouse wheel and lets the canvas glide after a gesture.",
   "edgePanAreaSwitchingDescription": "Switches to a neighboring area when you pan near the edge of the canvas.",
+  "infiniteZoomDescription": "Zoom into tiny details and keep drawing. Pens, shapes and erasers keep their size on screen. Raster images may look blurry.",
   "collaborationDescription": "Allows multiple people to edit the same note together in real time.",
   "verbose": "Verbose",
   "showVerboseLogsDescription": "Includes detailed diagnostic messages in the log view and console. These messages can help when troubleshooting a problem.",
@@ -1728,7 +1746,7 @@
   "persistentStateSelectedToolDescription": "Remember the selected tool when reopening a file",
   "persistentStateLocksDescription": "Remember lock settings when reopening a file",
   "persistentStateNavigatorDescription": "Remember the navigator state when reopening a file",
-  "persistentStateLayersDescription": "Remember the layer panel state when reopening a file",
+  "persistentStateLayersDescription": "Remember the active layer on each page and layer visibility across the document",
   "persistentStateAreasDescription": "Remember the area panel state when reopening a file",
   "persistentStateAutoThumbnail": "Automatic thumbnails",
   "persistentStateAutoThumbnailDescription": "Show the per-document switch and allow thumbnails to update when documents close",

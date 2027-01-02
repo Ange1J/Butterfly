@@ -115,6 +115,7 @@ abstract class DocumentLoaded extends DocumentState {
 
 class DocumentLoadSuccess extends DocumentLoaded {
   final StorageType storageType;
+  final int passwordRevision;
   @override
   final String currentCollection;
   final String currentAreaName;
@@ -133,6 +134,7 @@ class DocumentLoadSuccess extends DocumentLoaded {
     super.info,
     super.absolute = false,
     this.storageType = .local,
+    this.passwordRevision = 0,
     String? currentAreaName,
     this.currentCollection = '',
     String? currentLayer,
@@ -155,6 +157,7 @@ class DocumentLoadSuccess extends DocumentLoaded {
 
   DocumentLoadSuccess copyWith({
     NoteData? data,
+    int? passwordRevision,
     DocumentPage? page,
     String? pageName,
     FileMetadata? metadata,
@@ -166,6 +169,8 @@ class DocumentLoadSuccess extends DocumentLoaded {
     Set<String>? invisibleLayers,
   }) => DocumentLoadSuccess(
     data ?? this.data,
+    passwordRevision: passwordRevision ?? this.passwordRevision,
+    storageType: storageType,
     assetService: assetService,
     page: page ?? this.page,
     pageName: pageName ?? this.pageName,
@@ -200,51 +205,46 @@ class DocumentPresentationState extends DocumentLoaded {
 
   DocumentPresentationState(
     DocumentBloc bloc,
-    this.oldState,
-    this.track,
-    this.fullScreen, {
-    this.frame = 0,
-    super.metadata,
-    super.page,
-    required super.fileSystem,
-    required super.windowCubit,
-    required super.pageName,
-    required super.assetService,
-    required super.absolute,
-  }) : handler = PresentationStateHandler(track, bloc),
-       super(oldState.data);
+    DocumentLoadSuccess state,
+    AnimationTrack track,
+    bool fullScreen,
+  ) : this._(
+        PresentationStateHandler(track, bloc),
+        state,
+        track,
+        fullScreen,
+        0,
+      );
 
-  DocumentPresentationState.withHandler(
+  // The archive may still be waiting for autosave. Every frame must use
+  // the same live document that will be restored on exit.
+  DocumentPresentationState._(
     this.handler,
     this.oldState,
     this.track,
-    this.fullScreen, {
-    this.frame = 0,
-    super.metadata,
-    super.page,
-    required super.fileSystem,
-    required super.windowCubit,
-    required super.pageName,
-    required super.assetService,
-    required super.absolute,
-  }) : super(oldState.data);
+    this.fullScreen,
+    this.frame,
+  ) : super(
+        oldState.data,
+        info: oldState.info,
+        metadata: oldState.metadata,
+        page: oldState.page,
+        pageName: oldState.pageName,
+        fileSystem: oldState.fileSystem,
+        windowCubit: oldState.windowCubit,
+        assetService: oldState.assetService,
+        absolute: oldState.absolute,
+      );
 
   @override
-  NoteData get data => oldState.data;
+  Set<String> get invisibleLayers => oldState.invisibleLayers;
 
   DocumentPresentationState copyWith({int? frame}) =>
-      DocumentPresentationState.withHandler(
+      DocumentPresentationState._(
         handler,
         oldState,
         track,
         fullScreen,
-        assetService: assetService,
-        frame: frame ?? this.frame,
-        metadata: metadata,
-        page: page,
-        pageName: pageName,
-        fileSystem: fileSystem,
-        windowCubit: windowCubit,
-        absolute: absolute,
+        frame ?? this.frame,
       );
 }

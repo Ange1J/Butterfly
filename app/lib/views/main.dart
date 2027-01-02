@@ -135,6 +135,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
   _ProjectDocumentRuntime? _runtime;
   (GoRouter, LocalKey)? _exitKey;
   Future<bool>? _exitConfirmation;
+  bool _saveFailureVisible = false;
   final SearchController _searchController = .new();
   late final CloseSubscription _closeSubscription;
   late final WindowCubit _windowCubit;
@@ -310,9 +311,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
         storage: remote,
         useDefaultStorage: false,
       );
-      final fileType = AssetFileTypeHelper.fromFileExtension(
-        location?.fileExtension,
-      )?.name;
+      final fileType = location?.fileType;
       NoteData? document;
       final embedData =
           widget.embedding == null || widget.data is! EmbedDocumentData
@@ -321,7 +320,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
       var data = embedData?.data ?? widget.data;
       Uint8List? loadedDocumentBytes;
       final uri = Uri.tryParse(widget.uri ?? '');
-      var type = widget.type.isEmpty ? (fileType ?? widget.type) : widget.type;
+      var type = widget.type.isEmpty ? (fileType?.name ?? '') : widget.type;
       if (widget.uri != null && uri != null) {
         final connectionTechnology = ConnectionTechnology.values.byNameOrNull(
           type,
@@ -332,7 +331,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
             connectionTechnology,
           );
         } on SwampAuthenticationException {
-          final savedToken = await SwampTokenStorage.join.read(uri);
+          final savedToken = await swampTokenStorage.join.read(uri);
           if (!isCurrentLoad()) rethrow;
           final token = await showSwampJoinTokenDialog(
             context,
@@ -354,7 +353,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
             accessToken: token.value,
           );
           if (isCurrentLoad()) {
-            swampTokenStorageFailed = !await SwampTokenStorage.join.save(
+            swampTokenStorageFailed = !await swampTokenStorage.join.save(
               uri,
               token,
             );
@@ -376,11 +375,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
           );
         }
       }
-      defaultDocument ??= DocumentDefaults.createDocument(name: name);
-      defaultDocument = addConnectionPasswordToNoteData(
-        remote,
-        defaultDocument,
-      );
+      String? loadError;
       if (data == null && location != null && location.path.isNotEmpty) {
         if (absolute) {
           data = await documentSystem.loadAbsolute(location.path);
@@ -390,9 +385,21 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
             await disposePendingRuntime();
             return;
           }
-          if (asset is FileSystemFile<NoteFile>) data = asset;
+          if (asset is FileSystemFile<NoteFile>) {
+            data = asset;
+          } else if (asset == null && (fileType?.isNote() ?? false)) {
+            loadError = AppLocalizations.of(context)
+                .noteNotFound(location.path);
+          }
         }
       }
+      defaultDocument ??= data == null
+          ? DocumentDefaults.createDocument(name: name)
+          : ImportService.createImportDocument(type, name: name);
+      defaultDocument = addConnectionPasswordToNoteData(
+        remote,
+        defaultDocument,
+      );
       if (data != null) {
         if (data is Uint8List) {
           loadedDocumentBytes = data;
@@ -428,6 +435,9 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
           await cancelLoad();
           return;
         }
+        loadError = AppLocalizations.of(context).errorWhileImportingContent;
+      }
+      if (loadError != null) {
         final transformCubit = TransformCubit(pixelRatio);
         final editorController = EditorController(
           settingsCubit,
@@ -439,7 +449,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
           fileSystem,
           editorController,
           _windowCubit,
-          AppLocalizations.of(context).errorWhileImportingContent,
+          loadError,
         );
         setState(() {
           _runtime = _ProjectDocumentRuntime(
@@ -549,7 +559,10 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
           settingsCubit.state.imageCacheSizeMiB,
         ),
       );
-      final transformCubit = TransformCubit(pixelRatio);
+      final transformCubit = TransformCubit(
+        pixelRatio,
+        settings: settingsCubit,
+      );
       transformCubit.teleport(
         Offset(
           initialSession.camera.positionX,
@@ -605,6 +618,18 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
         embedding: embedding,
         networkingService: networkingService,
         editorSessionCubit: editorSessionCubit,
+        onSaveFailed: () {
+          if (!isCurrentLoad() || _saveFailureVisible) return;
+          _saveFailureVisible = true;
+          ScaffoldMessenger.of(context)
+              .showSnackBar(
+                SnackBar(
+                  content: Text(AppLocalizations.of(context).noteSaveFailed),
+                ),
+              )
+              .closed
+              .whenComplete(() => _saveFailureVisible = false);
+        },
         initialDirectory: initialDirectory,
         absolute: absolute && !(location.fileType?.isNote() ?? false),
       );
@@ -623,6 +648,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
             : initialSession.layers.currentLayer,
         initialSession.layers.currentCollection,
         initialSession.layers.invisibleLayers,
+        remote,
       );
       final isImportedDocument =
           documentOpened && !(location.fileType?.isNote() ?? false);
@@ -914,7 +940,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
       context,
       request,
       onSaveFailed: (error) {
-        if (!mounted) return;
+        if (!mounted || _saveFailureVisible) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(error?.toString() ?? request.message)),
         );
@@ -938,7 +964,7 @@ class _ProjectPageState extends State<ProjectPage> with WidgetsBindingObserver {
     final bloc = runtime?.bloc;
     if (bloc == null || bloc.isClosed) return false;
     if (bloc.editorController.saveCubit.state.saved != .saved) {
-      await bloc.save(force: true);
+      if (await bloc.save(force: true) == null) return false;
     } else {
       await runtime?.editorSessionCubit?.saveNow();
     }

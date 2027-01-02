@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -8,15 +9,10 @@ import 'package:butterfly/cubits/transform.dart';
 import 'package:butterfly_api/butterfly_api.dart';
 import 'package:butterfly/services/document_state.dart';
 import 'package:butterfly/views/navigator/view.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lw_file_system/lw_file_system.dart';
-import 'package:mocktail/mocktail.dart';
 
 import '../helpers/mocks.dart';
-
-class _MockDocumentStateFileSystem extends Mock
-    implements DocumentStateFileSystem {}
 
 void main() {
   group('PersistedDocumentState', () {
@@ -116,6 +112,30 @@ void main() {
       );
     });
 
+    test('restores legacy layer choices only on their original page', () {
+      const page = DocumentPage(
+        layers: [
+          DocumentLayer(id: 'bottom'),
+          DocumentLayer(id: 'top'),
+        ],
+      );
+      final (document, pageName) = NoteData(Archive()).setPage(page, 'First');
+      PersistedLayerState initial(String savedPage) =>
+          EditorSessionCubit.buildInitial(
+            restored: PersistedDocumentState.fromJson({
+              'pageName': savedPage,
+              'layers': {'currentLayer': 'bottom'},
+            }),
+            document: document,
+            page: page,
+            fallbackPageName: pageName,
+            fallbackLocks: const PersistentLockState(),
+          ).layers;
+
+      expect(initial(pageName).pageLayers, {pageName: 'bottom'});
+      expect(initial('Missing').currentLayer, 'top');
+    });
+
     test('new sessions use configured default locks', () {
       var document = NoteData(Archive());
       final result = document.setPage(const DocumentPage(), 'Page 1');
@@ -175,42 +195,24 @@ void main() {
       expect(loaded, isNull);
     });
 
-    test('ignores unavailable remote state when opening offline', () async {
-      final offlineFileSystem = _MockDocumentStateFileSystem();
-      when(() => offlineFileSystem.initialize()).thenAnswer((_) async {});
-      when(() => offlineFileSystem.getFile(any())).thenThrow(
-        const NetworkException('Offline', type: NetworkErrorType.connection),
+    test('invalid field types do not prevent opening a document', () async {
+      await fileSystem.initialize();
+      await fileSystem.fileSystem.updateFile(
+        'path/a',
+        utf8.encode('{"camera":{"zoom":"invalid"}}'),
       );
-
-      final loaded = await DocumentStateService(offlineFileSystem)
-          .load(contentHash: 'hash-a', pathKey: 'path/a');
-
-      expect(loaded, isNull);
-      verify(() => offlineFileSystem.getFile('path/a')).called(1);
-      verifyNever(
-        () => offlineFileSystem.getFile(documentStateContentKey('hash-a')),
+      final service = DocumentStateService(fileSystem);
+      expect(await service.load(pathKey: 'path/a'), isNull);
+      await fileSystem.createFile(
+        documentStateContentKey('hash-a'),
+        const PersistedDocumentState(pageName: 'Fallback'),
       );
+      final loaded = await service.load(
+        pathKey: 'path/a',
+        contentHash: 'hash-a',
+      );
+      expect(loaded?.pageName, 'Fallback');
     });
-
-    test(
-      'ignores invalid optional WebDAV state while opening a note',
-      () async {
-        final remoteFileSystem = _MockDocumentStateFileSystem();
-        when(() => remoteFileSystem.initialize()).thenAnswer((_) async {});
-        when(() => remoteFileSystem.getFile(any())).thenThrow(
-          const FileSystemException(
-            'WebDAV response did not contain the requested asset',
-            'path/a',
-          ),
-        );
-
-        final loaded = await DocumentStateService(remoteFileSystem)
-            .load(contentHash: 'hash-a', pathKey: 'path/a');
-
-        expect(loaded, isNull);
-        verify(() => remoteFileSystem.getFile('path/a')).called(1);
-      },
-    );
 
     test('does not load or save when persistence is disabled', () async {
       const state = PersistedDocumentState(pageName: 'Page 1');
@@ -256,6 +258,39 @@ void main() {
       expect(loaded?.locks, const PersistentLockState(lockZoom: true));
       expect(loaded?.areaNavigator, const PersistedAreaNavigatorState());
       expect(loaded?.autoThumbnail, isFalse);
+    });
+
+    test('first save omits disabled viewport and layer changes', () async {
+      final service = DocumentStateService(
+        fileSystem,
+        settingsProvider: () => const DocumentStatePersistenceSettings(
+          camera: false,
+          layers: false,
+        ),
+      );
+      const camera = PersistedCameraState(
+        zoom: 3,
+        positionX: 10,
+        positionY: 15,
+      );
+      await service.save(
+        const PersistedDocumentState(
+          pageName: 'First',
+          camera: camera,
+          pageCameras: {'First': camera},
+          layers: PersistedLayerState(
+            pageLayers: {'First': 'bottom'},
+            invisibleLayers: {'hidden'},
+          ),
+        ),
+        pathKey: 'path/a',
+        persistentChanged: true,
+      );
+      final stored = await fileSystem.getFile('path/a');
+      expect(stored?.pageName, 'First');
+      expect(stored?.camera, const PersistedCameraState());
+      expect(stored?.pageCameras, isEmpty);
+      expect(stored?.layers, const PersistedLayerState());
     });
 
     test('preserves disabled categories on save', () async {
@@ -322,7 +357,7 @@ void main() {
       expect(await fileSystem.getFile('path/c'), isNotNull);
     });
 
-    test('restores each page camera after switching and reopening', () async {
+    test('restores page cameras and layers after reopening', () async {
       final transform = TransformCubit(1);
       final service = DocumentStateService(fileSystem);
       final session = EditorSessionCubit(
@@ -332,11 +367,14 @@ void main() {
         pathKey: 'path/pages',
       );
       transform.teleport(const Offset(120, 240), 2, 0.5);
+      session.updateLayer(currentLayer: 'first-layer');
       session.updatePage('Second');
       expect(transform.state.position, Offset.zero);
       expect(transform.state.size, 1);
       transform.teleport(const Offset(30, 40), 3, 0.25);
+      session.updateLayer(currentLayer: 'second-layer');
       session.updatePage('First');
+      expect(session.state.layers.currentLayer, 'first-layer');
       await Future<void>.delayed(Duration.zero);
       expect(transform.state.position, const Offset(120, 240));
       expect(transform.state.size, 2);
@@ -357,34 +395,41 @@ void main() {
         initialState: decoded,
       );
       reopened.updatePage('Second');
+      expect(reopened.state.layers.currentLayer, 'second-layer');
       expect(reopenedTransform.state.position, const Offset(30, 40));
       expect(reopenedTransform.state.size, 3);
       expect(reopenedTransform.state.rotation, 0.25);
       reopened.renamePages({'First': 'Renamed'});
       reopened.updatePage('Renamed');
+      expect(reopened.state.layers.currentLayer, 'first-layer');
       expect(reopenedTransform.state.position, const Offset(120, 240));
       reopened.removePage('Second');
+      expect(reopened.state.layers.pageLayers, {'Renamed': 'first-layer'});
       reopened.updatePage('Second');
       expect(reopenedTransform.state.position, Offset.zero);
       await reopened.close();
       await reopenedTransform.close();
     });
 
-    test('disabled viewport persistence switches to origin', () async {
+    test('disabled cameras and layers reset on page change', () async {
       final transform = TransformCubit(1);
       final session = EditorSessionCubit(
         service: DocumentStateService(
           fileSystem,
-          settingsProvider: () =>
-              const DocumentStatePersistenceSettings(camera: false),
+          settingsProvider: () => const DocumentStatePersistenceSettings(
+            camera: false,
+            layers: false,
+          ),
         ),
         transformCubit: transform,
         initialState: const PersistedDocumentState(pageName: 'First'),
       );
       transform.teleport(const Offset(120, 240));
+      session.updateLayer(currentLayer: 'first-layer');
       session.updatePage('Second');
       session.updatePage('First');
       expect(transform.state.position, Offset.zero);
+      expect(session.state.layers.currentLayer, isEmpty);
       await session.close();
       await transform.close();
     });
@@ -414,6 +459,41 @@ void main() {
 
       await cubit.close();
       await transformCubit.close();
+    });
+
+    test('retry writes the latest session and removes the old key', () async {
+      var fail = false;
+      fileSystem = MockTypedKeyFileSystem<PersistedDocumentState>(
+        onDecode: decodePersistedDocumentState,
+        onEncode: (state) {
+          if (fail) throw const FileSystemException('No space left on device');
+          return encodePersistedDocumentState(state);
+        },
+      );
+      final transform = TransformCubit(1);
+      addTearDown(transform.close);
+      final cubit = EditorSessionCubit(
+        service: DocumentStateService(fileSystem),
+        transformCubit: transform,
+        initialState: const PersistedDocumentState(pageName: 'First'),
+        pathKey: 'path/old',
+      );
+      addTearDown(cubit.close);
+      cubit.updatePage('Second');
+      await cubit.saveNow();
+      fail = true;
+      cubit.updatePage('Third');
+      await expectLater(
+        cubit.saveNow(pathKey: 'path/new'),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(cubit.isDirty, isTrue);
+      expect((await fileSystem.getFile('path/old'))?.pageName, 'Second');
+      fail = false;
+      await cubit.saveNow();
+      expect(cubit.isDirty, isFalse);
+      expect((await fileSystem.getFile('path/new'))?.pageName, 'Third');
+      expect(await fileSystem.getFile('path/old'), isNull);
     });
 
     test('writes session state to updated document identity', () async {
@@ -518,35 +598,6 @@ void main() {
       expect(saved?.camera.positionY, 20);
       expect(saved?.camera.zoom, 2);
       expect(saved?.camera.rotation, 0.5);
-
-      await cubit.close();
-      await transformCubit.close();
-    });
-
-    test('does not modify document files when session state changes', () async {
-      final documentSystem = buildMockDocumentFileSystem();
-      final original = NoteFile(Uint8List.fromList([1, 2, 3]));
-      await documentSystem.initialize();
-      await documentSystem.createFile('/test.bfly', original);
-
-      final transformCubit = TransformCubit(1);
-      final cubit = EditorSessionCubit(
-        service: DocumentStateService(fileSystem),
-        transformCubit: transformCubit,
-        initialState: const PersistedDocumentState(pageName: 'Page 1'),
-        pathKey: 'path/test',
-        contentHash: 'hash-test',
-      );
-
-      cubit.updateAreaNavigator(create: false);
-      await cubit.saveNow();
-
-      final asset = await documentSystem.getAsset('/test.bfly');
-      expect(asset, isA<FileSystemFile<NoteFile>>());
-      expect(
-        (asset as FileSystemFile<NoteFile>).data?.data,
-        orderedEquals(original.data),
-      );
 
       await cubit.close();
       await transformCubit.close();

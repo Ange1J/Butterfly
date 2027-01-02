@@ -285,6 +285,7 @@ class TableRenderer extends Renderer<TableElement> {
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) {
     if (!rect.overlaps(viewportRect)) return;
     final svg = xml.getElement('svg');

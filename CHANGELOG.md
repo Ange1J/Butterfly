@@ -2,6 +2,102 @@
 
 <!--ENTER CHANGELOG HERE-->
 
+## 2.6.6-rc.1 (2027-01-02)
+
+* Re-export SVGs before sharing to exclude hidden parts of PDF pages
+* Restore text and tools in older notes and protect unreadable pages ([#1442](https://github.com/LinwoodDev/Butterfly/issues/1442))
+* Restore stroke and fill colors in older stamps and tool presets
+* Keep packs, fonts, toolbars and presets in text notes
+* Preserve images and PDFs used on other pages
+* Save open notes to their new path after moves or renames ([#1447](https://github.com/LinwoodDev/Butterfly/issues/1447))
+* Update stars, recents and offline pins on move or delete
+* Rename templates safely and update favorites and defaults ([#1455](https://github.com/LinwoodDev/Butterfly/issues/1455))
+* Stop backups on read errors
+* Exclude previous backups from new backups
+* Keep backup history local
+* Clear stale connection references
+* Restore shortcuts without changing the data folder
+* Sync all connections and report failed transfers
+* Keep document states, offline files and passwords per connection
+* Save pinned colors and pack edits to the selected connection ([#1445](https://github.com/LinwoodDev/Butterfly/issues/1445))
+* Preserve offline WebDAV edits across restarts and conflicts ([#1438](https://github.com/LinwoodDev/Butterfly/issues/1438))
+* Sync document states separately to avoid repeat downloads ([#1439](https://github.com/LinwoodDev/Butterfly/issues/1439))
+* Fix Nextcloud sync for special characters in filenames ([#1440](https://github.com/LinwoodDev/Butterfly/issues/1440))
+* Prevent incomplete WebDAV moves offline or during uploads ([#1443](https://github.com/LinwoodDev/Butterfly/issues/1443))
+* Reconnect WebDAV on sync after a failed request ([#1448](https://github.com/LinwoodDev/Butterfly/issues/1448))
+* Refresh notes edited on other devices
+* Clear unpinned cache entries ([#1449](https://github.com/LinwoodDev/Butterfly/issues/1449))
+* Retry refused WebDAV uploads and reconcile interrupted transfers ([#1450](https://github.com/LinwoodDev/Butterfly/issues/1450))
+* Protect newer WebDAV server copies
+* Replay offline moves and deletes in order ([#1451](https://github.com/LinwoodDev/Butterfly/issues/1451))
+* Keep strokes intact when the palm touches down before the pen ([#1452](https://github.com/LinwoodDev/Butterfly/issues/1452))
+* Keep strokes and polygons on their original page ([#1453](https://github.com/LinwoodDev/Butterfly/issues/1453))
+* Fix missing or reordered strokes across layers ([#1376](https://github.com/LinwoodDev/Butterfly/issues/1376))
+* Prevent strokes from shifting when erasing
+* Cancel drawing and erasing without moving or hiding content
+* Save shapes and tables with fixed width or height ([#1446](https://github.com/LinwoodDev/Butterfly/issues/1446))
+* Prevent freezes with dotted lines and rulers at high zoom
+* Remember each page's active layer
+* Switch to a visible layer when hiding the active one
+* Separate layer visibility on copied and imported pages
+* Keep selected elements in order within each layer
+* Keep undo and redo across navigation, layer selection and presentations
+* Save toolbar and export preset edits during presentations ([#1456](https://github.com/LinwoodDev/Butterfly/issues/1456))
+* Report clipboard errors
+* Cancel pending pastes on page or layer changes
+* Fix area navigation
+* Prevent deleting other areas with the same name
+* Fix sorting filtered waypoints
+* Fix resetting the waypoint origin
+* Prevent lost pack edits
+* Prevent accidental waypoint overwrites
+* Fix misaligned clicks on Linux
+* Fix a Windows crash on exit
+* Import text notes from ZIP backups in their original format ([#1454](https://github.com/LinwoodDev/Butterfly/issues/1454))
+* Keep page edits during image imports
+* Respect page and pack selections in batch imports
+* Retain text in batch imports
+* Apply PDF import settings for areas and export presets
+* Keep export presets when renaming pages or areas
+* Exclude hidden layers from exports, previews and presentations
+* Preserve image formats and scaling in SVG exports
+* Keep embedded images at their displayed size in Xournal++ exports
+
+Read more here: https://linwood.dev/butterfly/2.6.6-rc.1
+
+## 2.6.6-rc.0 (2026-12-27)
+
+* Add configurable keyboard shortcuts for label formatting and alignment ([#1410](https://github.com/LinwoodDev/Butterfly/pull/1410))
+* Add support for importing notes from password-protected ZIP archives
+* Add support for editing textures after drawing them ([#1423](https://github.com/LinwoodDev/Butterfly/issues/1423))
+* Add alphabetical sorting to Pages ([#1421](https://github.com/LinwoodDev/Butterfly/issues/1421))
+* Add an Infinite Zoom experiment for drawing at very small and large scales ([#1429](https://github.com/LinwoodDev/Butterfly/pull/1429))
+* Keep strokes sharp and drawing tools at a consistent size on screen with Infinite Zoom
+* Animate mouse wheel scrolling, Shift+wheel horizontal scrolling and Ctrl+wheel zooming with Smooth Navigation ([#1429](https://github.com/LinwoodDev/Butterfly/pull/1429))
+* Major translation updates across 33 locales for the app, documentation and store listings
+* Fix new pages appearing in the middle after deleting or moving pages ([#1421](https://github.com/LinwoodDev/Butterfly/issues/1421))
+* Fix embeds ignoring messages from cross-origin parents in Firefox
+* Restore embed messaging for sandboxed panels such as Joplin
+* Fix the stamp tool placing the previous stamp after selecting a new one
+* Drag inside an area to move it and its contents. To draw a nested area, hold Ctrl while dragging or long-press and drag on a touchscreen.
+* Fix moved elements staying in place or disappearing when “Bring moved elements to front” is enabled ([#1424](https://github.com/LinwoodDev/Butterfly/issues/1424))
+* Fix the zoom panel appearing when panning with the hand tool and smooth navigation enabled ([#1426](https://github.com/LinwoodDev/Butterfly/issues/1426))
+* Prevent saving to an unintended folder when opening a link to a missing note
+* Fix OneNote imports in the web app, including while offline
+* Fix black page thumbnails and export previews for imported PDFs on the web
+* Prevent a gray flash when switching to an imported PDF page
+* Return an error for invalid PNG and SVG render sizes in embeds
+* Match page ranges to displayed page numbers and prevent deletion with an invalid range
+* Keep recent edits and the original folder when duplicating pages
+* Keep background labels inside their cards on narrow screens
+* Explain in web settings that local notes must be saved manually
+* Find tools by combined terms such as Horizontal Spacer
+* Fix fast eraser strokes leaving fragments between pointer positions
+* Keep strokes visible when navigating during page loading or after showing a hidden layer
+* Keep fill paint when switching between rectangles, circles and triangles ([#1431](https://github.com/LinwoodDev/Butterfly/issues/1431))
+
+Read more here: https://linwood.dev/butterfly/2.6.6-rc.0
+
 ## 2.6.5 (2026-12-22)
 
 Changes since 2.6.5-rc.0:

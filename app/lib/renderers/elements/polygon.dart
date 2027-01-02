@@ -149,8 +149,9 @@ class PolygonRenderer extends Renderer<PolygonElement> {
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
+    SvgRenderContext export,
   ) {
-    if (element.points.isEmpty || !expandedRect.overlaps(viewportRect)) return;
+    if (element.points.isEmpty || !rect.overlaps(viewportRect)) return;
     final svg = xml.getElement('svg');
     if (svg == null) return;
 
@@ -208,6 +209,8 @@ class PolygonRenderer extends Renderer<PolygonElement> {
   ContextMenuItem? getContextMenuItem(DocumentBloc bloc, BuildContext context) {
     return ContextMenuItem(
       onPressed: () async {
+        final pageName = bloc.state.pageName;
+        if (pageName == null) return;
         bloc.editorController.toolCubit
             .fetchHandler<SelectHandler>(
               editable:
@@ -222,7 +225,8 @@ class PolygonRenderer extends Renderer<PolygonElement> {
               PolygonTool(property: element.property),
               bloc: bloc,
             ) as PolygonHandler;
-        polygon.editElement(element);
+        if (bloc.state.pageName != pageName) return;
+        polygon.editElement(element, pageName);
         await bloc.refreshForegrounds();
         await bloc.refreshToolbar();
         Navigator.of(context).pop();

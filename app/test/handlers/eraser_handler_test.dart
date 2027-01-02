@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' show Rect;
+import 'dart:math' show Point;
 
 import 'package:butterfly/bloc/document_bloc.dart';
 import 'package:butterfly/cubits/editor_controller.dart';
@@ -19,6 +22,7 @@ class _MockController extends Mock implements EditorController {}
 void main() {
   setUpAll(() {
     registerFallbackValue(Offset.zero);
+    registerFallbackValue(Rect.zero);
     registerFallbackValue(ElementsRemoved(const []));
   });
 
@@ -122,6 +126,40 @@ void main() {
       expect(result.map((path) => path.length), [3, 3]);
       expect(result.first[1], same(points[1]));
       expect(result.last[1], same(points[2]));
+    });
+
+    test('does not turn boundary contacts into dots', () {
+      expect(
+        cutPenPointsForEraser(
+          [PathPoint(-10, 0), PathPoint(0, 0), PathPoint(10, 0)],
+          Offset.zero,
+          10,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('diagonal sweeps preserve pressure and respect rounded ends', () {
+      const start = Offset(-30, -40);
+      const end = Offset(30, 40);
+      final result = cutPenPointsForEraser(
+        [PathPoint(-8, 6, 0), PathPoint(8, -6, 1)],
+        end,
+        5,
+        from: start,
+      )!;
+      expect(result.first.last.x, closeTo(-4, 1e-10));
+      expect(result.first.last.pressure, closeTo(0.25, 1e-10));
+      expect(result.last.first.y, closeTo(-3, 1e-10));
+      expect(result.last.first.pressure, closeTo(0.75, 1e-10));
+      expect(
+        cutPenPointsForEraser([PathPoint(0, 0)], end, 5, from: start),
+        isEmpty,
+      );
+      expect(
+        cutPenPointsForEraser([PathPoint(29.2, 45.6)], end, 5, from: start),
+        isNull,
+      );
     });
 
     test('ignores invalid eraser sizes', () {
@@ -297,6 +335,30 @@ void main() {
       );
     }
 
+    test(
+      'cancelling an erase restores the preview and ignores late hits',
+      () async {
+        hit = (_) async => element('first');
+        await down();
+        hit = (_) async => element('second');
+        await handler.onPointerDown(
+          const PointerDownEvent(pointer: 2),
+          context,
+        );
+        await handler.onPointerUp(const PointerUpEvent(pointer: 2), context);
+        expect(handler.rendererStates.keys, ['first']);
+        handler.onPointerCancel(const PointerCancelEvent(), context);
+        expect(handler.rendererStates, isEmpty);
+        await down();
+        handler.onPageLeaving(bloc, 'page');
+        hit = (_) async => element('other page');
+        await move(30);
+        await up(40);
+        expect(handler.rendererStates, isEmpty);
+        expect(events, isEmpty);
+      },
+    );
+
     test('repeated hits do not refresh the canvas again', () async {
       hit = (_) async => element('same');
       await down();
@@ -360,6 +422,162 @@ void main() {
       },
     );
 
+    for (final shear in [0.0, 0.6]) {
+      test(
+        'rotated pen pieces stay aligned after an off-center cut (shear $shear)',
+        () async {
+          handler = EraserHandler(EraserTool(strokeWidth: 10));
+          final pen = PenRenderer(
+            PenElement(
+              id: 'rotated',
+              points: const [PathPoint(0, 0, 0.5), PathPoint(200, 0, 1)],
+              rotation: 90,
+              shear: shear,
+            ),
+          );
+          when(
+            () => bloc.rayCastRect(
+              any(),
+              rotation: any(named: 'rotation'),
+              useCollection: any(named: 'useCollection'),
+              useLayer: any(named: 'useLayer'),
+              hitElementMode: any(named: 'hitElementMode'),
+            ),
+          ).thenAnswer((_) async => {pen});
+          final start = pen.transformPoint(Offset.zero);
+          final end = pen.transformPoint(const Offset(200, 0));
+          final cut = Offset.lerp(start, end, 0.25)!;
+          await handler.onPointerDown(
+            PointerDownEvent(position: cut - const Offset(50, 0)),
+            context,
+          );
+          await handler.onPointerUp(
+            PointerUpEvent(position: cut + const Offset(50, 0)),
+            context,
+          );
+          final pieces = (events.single as ElementsChanged).elements['rotated']!
+              .cast<PenElement>();
+          expect(pieces, hasLength(2));
+          final actual = <Offset>[];
+          for (final piece in pieces) {
+            expect(piece.rotation, 90);
+            expect(piece.shear, shear);
+            final renderer = PenRenderer(piece);
+            actual.addAll(
+              piece.points.map(
+                (p) => renderer.transformPoint(Offset(p.x, p.y)),
+              ),
+            );
+          }
+          final expected = [
+            start,
+            cut - const Offset(0, 10),
+            cut + const Offset(0, 10),
+            end,
+          ];
+          for (var i = 0; i < expected.length; i++) {
+            expect(
+              actual[i],
+              offsetMoreOrLessEquals(expected[i], epsilon: 1e-5),
+            );
+          }
+        },
+      );
+    }
+
+    test('a second down does not cancel a queued stroke release', () async {
+      handler = EraserHandler(EraserTool(strokeWidth: 10));
+      hit = (point) async => element(point.dx == 20 ? 'first' : 'second');
+      await Future.wait([down(20), up(20), down(80), up(80)]);
+      expect(
+        events.cast<ElementsChanged>().map((e) => e.elements.keys.single),
+        ['first', 'second'],
+      );
+    });
+
+    test('full mode keeps its endpoint hit tests', () async {
+      handler = EraserHandler(
+        EraserTool(strokeWidth: 10, hitElementMode: .full),
+      );
+      await down(20);
+      await up(80);
+      expect(positions, [Offset(20, 0), Offset(80, 0)]);
+      expect(events, isEmpty);
+    });
+
+    test('queued bends do not erase the shortcut between endpoints', () async {
+      handler = EraserHandler(EraserTool(strokeWidth: 10));
+      final line = element('line');
+      hit = (_) async => line;
+      final centers = <Offset>[];
+      final rotations = <double>[];
+      when(
+        () => bloc.rayCastRect(
+          any(),
+          rotation: any(named: 'rotation'),
+          useCollection: any(named: 'useCollection'),
+          useLayer: any(named: 'useLayer'),
+          hitElementMode: any(named: 'hitElementMode'),
+        ),
+      ).thenAnswer((invocation) async {
+        centers.add((invocation.positionalArguments.single as Rect).center);
+        rotations.add(invocation.namedArguments[#rotation] as double);
+        return line;
+      });
+      await Future.wait([
+        down(0),
+        handler.onPointerMove(
+          const PointerMoveEvent(position: Offset(50, 50)),
+          context,
+        ),
+        up(100),
+      ]);
+      expect(centers, [Offset(25, 25), Offset(75, 25)]);
+      expect(rotations, [45, -45]);
+      final pen =
+          (events.single as ElementsChanged).elements['line']!.single
+              as PenElement;
+      expect(pen.points.first.x, closeTo(14.14213562, 1e-6));
+      expect(pen.points.last.x, closeTo(85.85786438, 1e-6));
+    });
+
+    test(
+      'a fast drag cuts the full pen segment without removing nearby shapes',
+      () async {
+        handler = EraserHandler(EraserTool(strokeWidth: 10));
+        final line = element('line').single;
+        final shape = ShapeRenderer(
+          ShapeElement(
+            id: 'shape',
+            firstPosition: const Point(45, -5),
+            secondPosition: const Point(55, 5),
+            property: const ShapeProperty(shape: RectangleShape()),
+          ),
+        );
+        hit = (_) async => {line};
+        when(
+          () => bloc.rayCastRect(
+            any(),
+            rotation: any(named: 'rotation'),
+            useCollection: any(named: 'useCollection'),
+            useLayer: any(named: 'useLayer'),
+            hitElementMode: any(named: 'hitElementMode'),
+          ),
+        ).thenAnswer((_) async => {line, shape});
+
+        await down(20);
+        await up(80);
+
+        final changes = (events.single as ElementsChanged).elements;
+        expect(changes.containsKey('shape'), isFalse);
+        final fragments = changes['line']!.cast<PenElement>();
+        expect(fragments.map((e) => e.points.map((p) => p.x)), [
+          [0, 10],
+          [90, 100],
+        ]);
+      },
+    );
+
     test(
       'stroke mode commits compact fragments with preserved metadata',
       () async {
@@ -369,7 +587,13 @@ void main() {
         final pen = PenElement(
           id: 'pen',
           collection: 'notes',
-          points: [PathPoint(0, 0, 0.5), PathPoint(100, 0, 1)],
+          extra: const {'source': 'tablet'},
+          points: const [
+            PathPoint(0, 0, 1),
+            PathPoint(30, 0, 1),
+            PathPoint(70, 0, 1),
+            PathPoint(100, 0, 0.5),
+          ],
         );
         hit = (_) async => {PenRenderer(pen)};
         await down(50);
@@ -377,7 +601,14 @@ void main() {
         final fragments = (events.single as ElementsChanged).elements['pen']!
             .cast<PenElement>();
         expect(fragments, hasLength(2));
-        expect(fragments.map((pen) => pen.points.length), [2, 2]);
+        expect(fragments.map((pen) => pen.points.length), [3, 3]);
+        expect(pen.simulatePressure, isFalse);
+        final left = PadElement.fromJson(
+          jsonDecode(jsonEncode(fragments.first)),
+        ) as PenElement;
+        expect(left.points.every((p) => p.pressure == 1), isTrue);
+        expect(left.simulatePressure, isFalse);
+        expect(left.extra['source'], 'tablet');
         expect(fragments.map((pen) => pen.collection), ['notes', 'notes']);
         expect(fragments.map((pen) => pen.id).toSet(), hasLength(2));
         expect(fragments.every((pen) => pen.id != 'pen'), isTrue);

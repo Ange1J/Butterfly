@@ -62,9 +62,10 @@ class _CountingPackSystem extends TypedKeyFileSystem<NoteData> {
   }
 
   @override
-  Future<List<String>> getKeys() {
+  Future<List<String>> getKeys({bool excludePending = false}) {
     getKeysCalls++;
-    return getKeysOverride?.call() ?? super.getKeys();
+    return getKeysOverride?.call() ??
+        super.getKeys(excludePending: excludePending);
   }
 
   @override
@@ -305,7 +306,7 @@ void main() {
       final updated = _makePack('First Updated');
       await fileSystem.updatePack(
         const PackAssetLocation('first.bfly', 'preset'),
-        updated,
+        (_) => updated,
       );
       final afterUpdate = await fileSystem.getUserPacks();
       expect(afterUpdate.single.data!.name, 'First Updated');
@@ -318,6 +319,111 @@ void main() {
       fileSystem.invalidatePacks();
       await fileSystem.getUserPacks();
       expect(system.getKeysCalls, 5);
+    });
+
+    test('updatePack with explicit system invalidates only that storage and skips no-op edits', () async {
+      const remote = LocalStorage(name: 'Remote', paths: {'': '/remote'});
+      final local = fileSystem.localSystem;
+      final remoteSystem = fileSystem.systemFor(remote);
+      await local.createFile('local.bfly', _makePack('Local'));
+      await remoteSystem.createFile('remote.bfly', _makePack('Remote v1'));
+
+      await fileSystem.getUserPacks();
+      await fileSystem.getUserPacks(remote);
+      expect(local.getKeysCalls, 1);
+      expect(remoteSystem.getKeysCalls, 1);
+
+      // Returning null from edit must not invalidate either storage.
+      final skipped = await fileSystem.updatePack(
+        const PackAssetLocation('remote.bfly', 'preset'),
+        (_) => null,
+        system: remoteSystem,
+      );
+      expect(skipped, isNull);
+      await fileSystem.getUserPacks();
+      await fileSystem.getUserPacks(remote);
+      expect(local.getKeysCalls, 1);
+      expect(remoteSystem.getKeysCalls, 1);
+
+      // Applying an edit on remoteSystem invalidates only remote, not local.
+      final updated = await fileSystem.updatePack(
+        const PackAssetLocation('remote.bfly', 'preset'),
+        (_) => _makePack('Remote v2'),
+        system: remoteSystem,
+      );
+      expect(updated?.name, 'Remote v2');
+      await fileSystem.getUserPacks();
+      final reloadedRemote = await fileSystem.getUserPacks(remote);
+      expect(local.getKeysCalls, 1);
+      expect(remoteSystem.getKeysCalls, 2);
+      expect(reloadedRemote.single.data!.name, 'Remote v2');
+    });
+
+    test('updatePack invalidates the storage active at call time even if defaultRemote changes mid-update', () async {
+      const remote = LocalStorage(name: 'Remote', paths: {'': '/remote'});
+      settings = settings.copyWith(connections: [remote]);
+      settingsChanges.add(settings);
+      final local = fileSystem.localSystem;
+      final remoteSystem = fileSystem.systemFor(remote);
+      await local.createFile('local.bfly', _makePack('Local v1'));
+      await remoteSystem.createFile('remote.bfly', _makePack('Remote v1'));
+
+      await fileSystem.getUserPacks();
+      await fileSystem.getUserPacks(remote);
+      expect(local.getKeysCalls, 1);
+      expect(remoteSystem.getKeysCalls, 1);
+
+      // Start default (local) updatePack, then switch defaultRemote mid-flight.
+      final pauseLocal = Completer<void>();
+      final localEntered = Completer<void>();
+      local.getFileOverride = (key) async {
+        localEntered.complete();
+        await pauseLocal.future;
+        local.getFileOverride = null;
+        return local.getFile(key);
+      };
+      final localUpdate = fileSystem.updatePack(
+        const PackAssetLocation('local.bfly', 'preset'),
+        (_) => _makePack('Local v2'),
+      );
+      await localEntered.future;
+      settings = settings.copyWith(defaultRemote: remote.identifier);
+      settingsChanges.add(settings);
+      pauseLocal.complete();
+      await localUpdate;
+
+      // Local must be invalidated; remote must stay cached.
+      final reloadedLocal = await fileSystem.getUserPacks();
+      await fileSystem.getUserPacks(remote);
+      expect(reloadedLocal.single.data!.name, 'Local v2');
+      expect(local.getKeysCalls, 2);
+      expect(remoteSystem.getKeysCalls, 1);
+
+      // Reverse: start remote default updatePack, switch defaultRemote back to local mid-flight.
+      final pauseRemote = Completer<void>();
+      final remoteEntered = Completer<void>();
+      remoteSystem.getFileOverride = (key) async {
+        remoteEntered.complete();
+        await pauseRemote.future;
+        remoteSystem.getFileOverride = null;
+        return remoteSystem.getFile(key);
+      };
+      final remoteUpdate = fileSystem.updatePack(
+        const PackAssetLocation('remote.bfly', 'preset'),
+        (_) => _makePack('Remote v2'),
+      );
+      await remoteEntered.future;
+      settings = settings.copyWith(defaultRemote: '');
+      settingsChanges.add(settings);
+      pauseRemote.complete();
+      await remoteUpdate;
+
+      // Remote must be invalidated; local must stay cached.
+      await fileSystem.getUserPacks();
+      final reloadedRemote = await fileSystem.getUserPacks(remote);
+      expect(reloadedRemote.single.data!.name, 'Remote v2');
+      expect(local.getKeysCalls, 2);
+      expect(remoteSystem.getKeysCalls, 2);
     });
 
     test('settings changes invalidate only affected storages and keep packs warm on input changes', () async {
@@ -551,7 +657,9 @@ void main() {
       const remote = LocalStorage(name: 'Cloud', paths: {'': '/cloud'});
       final fakeRemote = _MockRemoteFileSystem();
       var offline = true;
-      when(() => fakeRemote.isOnline).thenAnswer((_) => !offline);
+      // Keep isOnline true so only NetworkException from initialize() marks
+      // the result incomplete (uniquely falsifying complete = false).
+      when(() => fakeRemote.isOnline).thenReturn(true);
       final remoteSystem = _CountingPackSystem(fakeRemote: fakeRemote);
       fileSystem.remoteSystems[remote.identifier] = remoteSystem;
       await remoteSystem.createFile('cloud.bfly', _makePack('Cloud Pack'));
@@ -714,11 +822,17 @@ void main() {
       final packRemote = _MockRemoteFileSystem();
       final docRemote = _MockRemoteFileSystem();
       when(() => packRemote.isOnline).thenReturn(true);
+      when(() => packRemote.pendingConflicts).thenReturn(const []);
+      when(() => packRemote.operationsStream)
+          .thenAnswer((_) => const Stream.empty());
       when(() => packRemote.progressStream)
           .thenAnswer((_) => const Stream.empty());
       when(() => packRemote.conflictStream)
           .thenAnswer((_) => const Stream.empty());
       when(() => packRemote.getAllSyncFiles()).thenAnswer((_) async => []);
+      when(() => docRemote.pendingConflicts).thenReturn(const []);
+      when(() => docRemote.operationsStream)
+          .thenAnswer((_) => const Stream.empty());
       when(() => docRemote.progressStream)
           .thenAnswer((_) => const Stream.empty());
       when(() => docRemote.conflictStream)
@@ -986,6 +1100,73 @@ void main() {
       final v2Loaded = await fileSystem.getUserPacks(storageV2);
       expect(v2Loaded.map((f) => f.pathWithoutLeadingSlash), ['v2.bfly']);
       expect(await fileSystem.getUserPacks(), same(localCached));
+    });
+
+    test(
+      'RemoteStorage pack system cache normalizes pinnedPaths consistently',
+      () {
+        const remote = DavRemoteStorage(
+          name: 'Cloud',
+          url: 'https://example.com/dav',
+          username: 'user',
+        );
+        final packSystem = fileSystem.buildPackSystem(remote);
+        final normalized = packSystem.remoteSystem!.storage;
+        // KeyFileSystem receives _cacheAllStorage(remote, 'packs'), which pins '/'.
+        expect(normalized, isNot(equals(remote)));
+        expect(fileSystem.buildPackSystem(normalized), same(packSystem));
+
+        // Removing via either original or normalized storage evicts the entry.
+        fileSystem.removeCachedPackSystem(remote);
+        expect(fileSystem.buildPackSystem(remote), isNot(same(packSystem)));
+      },
+    );
+
+    test('getUserPacksForSystem stays on pinned PackFileSystem after defaultRemote changes and skips disabled systems', () async {
+      final secondary = LocalStorage(
+        name: 'Secondary',
+        paths: {'': '${tempDir.path}/secondary'},
+      );
+      const disabled = LocalStorage(name: 'Disabled', paths: {'packs': ''});
+      await settings.addRemote(secondary, password: '');
+
+      final pinnedLocal = fileSystem.buildPackSystem();
+      final secondarySystem = fileSystem.buildPackSystem(secondary);
+      await pinnedLocal.initialize();
+      await secondarySystem.initialize();
+      await pinnedLocal.createFile('local.bfly', _makePack('Local'));
+      await secondarySystem.createFile('sec.bfly', _makePack('Secondary'));
+
+      final localCached = await fileSystem.getUserPacksForSystem(pinnedLocal);
+      final secondaryCached = await fileSystem.getUserPacks(secondary);
+      expect(localCached.map((f) => f.pathWithoutLeadingSlash), ['local.bfly']);
+
+      // Switch defaultRemote to secondary; pinnedLocal must keep reading local cache.
+      await settings.setDefaultRemote(secondary.identifier);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        await fileSystem.getUserPacksForSystem(pinnedLocal),
+        same(localCached),
+      );
+      expect(await fileSystem.getDefaultUserPacks(), same(secondaryCached));
+
+      // Updating pinnedLocal must NOT evict secondary (even though secondary is now defaultRemote).
+      await fileSystem.updatePack(
+        const PackAssetLocation('local.bfly', 'preset'),
+        (_) => _makePack('Local v2'),
+        system: pinnedLocal,
+      );
+      expect(await fileSystem.getUserPacks(secondary), same(secondaryCached));
+      expect(
+        (await fileSystem.getUserPacksForSystem(pinnedLocal)).single.data!.name,
+        'Local v2',
+      );
+
+      // Disabled PackFileSystem returned by buildPackSystem must never be cached.
+      final countBefore = fileSystem.debugPackCacheEntryCount;
+      final disabledSystem = fileSystem.buildPackSystem(disabled);
+      expect(await fileSystem.getUserPacksForSystem(disabledSystem), isEmpty);
+      expect(fileSystem.debugPackCacheEntryCount, countBefore);
     });
   });
 }

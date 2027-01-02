@@ -1,15 +1,21 @@
 import 'dart:math';
 
 import 'package:archive/archive.dart';
+import 'package:butterfly/api/file_system.dart';
 import 'package:butterfly/bloc/document_bloc.dart';
 import 'package:butterfly/cubits/editor_controller.dart';
 import 'package:butterfly/cubits/settings.dart';
 import 'package:butterfly/cubits/transform.dart';
+import 'package:butterfly/dialogs/area/context.dart';
+import 'package:butterfly/dialogs/export/batch.dart';
+import 'package:butterfly/dialogs/packs/asset.dart';
 import 'package:butterfly/dialogs/pages.dart' as pages_dialog;
 import 'package:butterfly/helpers/rect.dart';
 import 'package:butterfly/models/viewport.dart';
+import 'package:butterfly/services/batch_export.dart';
 import 'package:butterfly/src/generated/i18n/app_localizations.dart';
 import 'package:butterfly/views/navigator/pages.dart';
+import 'package:butterfly/widgets/context_menu.dart';
 import 'package:butterfly/widgets/document_page_preview.dart';
 import 'package:butterfly/widgets/editable_list_tile.dart';
 import 'package:butterfly_api/butterfly_api.dart';
@@ -183,7 +189,14 @@ void main() {
     });
   });
 
-  Future<DocumentBloc> pumpPages(WidgetTester tester) async {
+  Future<DocumentBloc> pumpPages(
+    WidgetTester tester, {
+    String lastName = 'Fifth',
+    DocumentPage? livePage,
+    DocumentPage? secondPage,
+    Set<String> invisibleLayers = const {},
+    bool duplicateNumber = false,
+  }) async {
     final fileSystem = MockButterflyFileSystem();
     final settingsCubit = fileSystem.settingsCubit as MockSettingsCubit;
     when(() => settingsCubit.state)
@@ -197,10 +210,18 @@ void main() {
     final windowCubit = WindowCubit(fullScreen: false);
 
     var data = NoteData(Archive());
-    for (final name in ['First', 'Second', 'Third', 'Fourth', 'Fifth']) {
+    for (final name in ['First', 'Second', 'Third', 'Fourth', lastName]) {
       (data, _) = data.setPage(
-        DocumentPage(layers: [DocumentLayer(id: name)]),
+        name == 'Second' && secondPage != null
+            ? secondPage
+            : DocumentPage(layers: [DocumentLayer(id: name)]),
         name,
+      );
+    }
+    if (duplicateNumber) {
+      data = data.setAsset(
+        'BFLY/pages/1.Duplicate.json',
+        data.getRawPage('1.Second')!,
       );
     }
     final activeId = data.getPages(true).last;
@@ -211,8 +232,12 @@ void main() {
       data,
       const AssetLocation(path: 'pages-test.bfly'),
       null,
-      data.getPage(activeId),
+      livePage ?? data.getPage(activeId),
       activeId,
+      false,
+      null,
+      null,
+      invisibleLayers,
     );
     addTearDown(() async {
       await bloc.close();
@@ -223,6 +248,7 @@ void main() {
     await tester.pumpWidget(
       MultiBlocProvider(
         providers: [
+          RepositoryProvider<ButterflyFileSystem>.value(value: fileSystem),
           BlocProvider.value(value: bloc),
           BlocProvider<SettingsCubit>.value(value: settingsCubit),
         ],
@@ -240,6 +266,422 @@ void main() {
     await tester.pumpAndSettle();
     return bloc;
   }
+
+  testWidgets('ambiguous page numbers cannot enable deletion', (tester) async {
+    await pumpPages(tester, duplicateNumber: true);
+    await tester.tap(find.byTooltip('Pages'));
+    await tester.pumpAndSettle();
+    EditableListTile tile(String name) => tester.widget<EditableListTile>(
+      find.widgetWithText(EditableListTile, name),
+    );
+    bool canDelete() =>
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (w) => w is IconButton && w.tooltip == 'Delete',
+              ),
+            )
+            .onPressed !=
+        null;
+
+    tile('Second').actions!.whereType<MenuItemButton>().first.onPressed!();
+    await tester.pumpAndSettle();
+    final range = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == 'Pages',
+    );
+    expect(tester.widget<TextField>(range).controller!.text, isEmpty);
+    expect(tile('Second').selected, isTrue);
+    expect(tile('Duplicate').selected, isFalse);
+    for (final input in ['2', '1-3']) {
+      await tester.enterText(range, input);
+      await tester.pumpAndSettle();
+      expect(canDelete(), isFalse);
+      expect(tile('Second').selected, isFalse);
+      expect(tile('Duplicate').selected, isFalse);
+    }
+    await tester.tap(find.text('Duplicate'));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+    expect(tile('Duplicate').selected, isTrue);
+    expect(tile('Second').selected, isFalse);
+    expect(canDelete(), isTrue);
+    expect(tester.widget<TextField>(range).controller!.text, isEmpty);
+  });
+
+  testWidgets('duplicate numbers still allow individual destination IDs', (
+    tester,
+  ) async {
+    final bloc = await pumpPages(tester, duplicateNumber: true);
+    final data = bloc.state.data!;
+    final result = showDialog<List<String>>(
+      context: tester.element(find.byType(PagesView)),
+      builder: (context) => pages_dialog.SelectPagesDialog(
+        pages: data.getPagesWithNames(),
+        pageIndices: data.getPageIndices(),
+        initialSelected: const ['1.Second'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final range = find.descendant(
+      of: find.byType(pages_dialog.SelectPagesDialog),
+      matching: find.byType(TextField),
+    );
+    final submit = find.widgetWithText(ElevatedButton, 'Select');
+    bool selected(String name) => tester
+        .widget<CheckboxListTile>(find.widgetWithText(CheckboxListTile, name))
+        .value!;
+    expect(selected('Second'), isTrue);
+    expect(selected('Duplicate'), isFalse);
+    expect(tester.widget<TextField>(range).controller!.text, isEmpty);
+    for (final input in ['2', '3-1']) {
+      await tester.enterText(range, input);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ElevatedButton>(submit).onPressed, isNull);
+      expect(selected('Second'), isFalse);
+      expect(selected('Duplicate'), isFalse);
+    }
+    final duplicate = find.widgetWithText(CheckboxListTile, 'Duplicate');
+    await tester.ensureVisible(duplicate);
+    await tester.tap(duplicate);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(await result, ['1.Duplicate']);
+  });
+
+  const area = Area(name: 'A4', width: 60, height: 60, position: Point(5, 6));
+  List<ContextMenuEntry> areaMenu(WidgetTester tester, DocumentBloc bloc) {
+    final context = tester.element(find.byType(PagesView));
+    return buildAreaContextMenu(
+      bloc,
+      bloc.state as DocumentLoadSuccess,
+      area,
+      context.read<SettingsCubit>(),
+      pop: false,
+      includeRenameAndEnterArea: false,
+      pageName: '1.Second',
+    )(context);
+  }
+
+  Future<void> areaAction(
+    WidgetTester tester,
+    DocumentBloc bloc,
+    String label,
+  ) async {
+    areaMenu(tester, bloc)
+        .whereType<ContextMenuItem>()
+        .singleWhere((item) => item.label == label)
+        .onPressed!();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('offscreen area menus export the source page in every format', (
+    tester,
+  ) async {
+    final bloc = await pumpPages(tester);
+    final context = tester.element(find.byType(PagesView));
+    final group = areaMenu(tester, bloc).whereType<ContextMenuGroup>().single;
+    final formats = <ExportFormat>{};
+    for (final item in group.children.whereType<MenuItemButton>()) {
+      item.onPressed!();
+      await tester.pump();
+      final dialog = tester.widget<BatchExportDialog>(
+        find.byType(BatchExportDialog),
+      );
+      formats.add(dialog.format);
+      final exported = dialog.items!.single;
+      expect(exported.page, '1.Second');
+      expect(exported.options.x, area.position.x);
+      expect(exported.options.y, area.position.y);
+      expect(bloc.state.pageName, '4.Fifth');
+      Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+    }
+    expect(formats, {ExportFormat.svg, ExportFormat.png, ExportFormat.pdf});
+  });
+
+  final inside = ShapeElement(
+    id: 'inside',
+    firstPosition: const Point(10, 10),
+    secondPosition: const Point(20, 20),
+  );
+  final secondPage = DocumentPage(
+    areas: const [area],
+    layers: [
+      DocumentLayer(
+        id: 'ink',
+        name: 'Ink',
+        content: [
+          inside,
+          ShapeElement(
+            id: 'outside',
+            firstPosition: const Point(100, 100),
+            secondPosition: const Point(120, 120),
+          ),
+        ],
+      ),
+      DocumentLayer(
+        id: 'hidden',
+        name: 'Hidden',
+        content: [inside.copyWith(id: 'hidden-shape')],
+      ),
+      DocumentLayer(id: 'target', name: 'Target'),
+    ],
+  );
+
+  testWidgets('area properties select the area on its own page', (
+    tester,
+  ) async {
+    final bloc = await pumpPages(tester, secondPage: secondPage);
+    final tools = bloc.editorController.toolCubit;
+    tools.changeSelection(area);
+    await areaAction(tester, bloc, 'Properties');
+    expect(bloc.state.pageName, '1.Second');
+    expect(
+      tools.state.selection?.selected.single,
+      same(bloc.state.page!.areas.single),
+    );
+    await areaAction(tester, bloc, 'Properties');
+    expect(tools.state.selection, isNull);
+  });
+
+  testWidgets('a stale area menu does not switch pages or select later', (
+    tester,
+  ) async {
+    final bloc = await pumpPages(tester);
+    await areaAction(tester, bloc, 'Properties');
+    expect(bloc.state.pageName, '4.Fifth');
+    bloc.add(const PageChanged('1.Second'));
+    await tester.pumpAndSettle();
+    expect(bloc.state.pageName, '1.Second');
+    expect(bloc.editorController.toolCubit.state.selection, isNull);
+  });
+
+  testWidgets(
+    'offscreen collection and layer changes use visible area elements',
+    (tester) async {
+      final active = DocumentPage(
+        areas: const [area],
+        layers: [
+          DocumentLayer(id: 'active', name: 'Active', content: [inside]),
+        ],
+      );
+      final bloc = await pumpPages(
+        tester,
+        secondPage: secondPage,
+        livePage: active,
+        invisibleLayers: {'hidden'},
+      );
+      DocumentPage source() => bloc.state.data!.getPage('1.Second')!;
+      final name = find.descendant(
+        of: find.byType(NameDialog),
+        matching: find.byType(TextFormField),
+      );
+      await areaAction(tester, bloc, 'Change collection');
+      await tester.enterText(name, 'Selected');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Update'));
+      await tester.pumpAndSettle();
+      expect(
+        source().content
+            .where((e) => e.collection == 'Selected')
+            .map((e) => e.id),
+        ['inside'],
+      );
+      await areaAction(tester, bloc, 'Move to layer');
+      expect(find.text('Active'), findsNothing);
+      await tester.tap(find.text('Target'));
+      await tester.pumpAndSettle();
+      expect(source().layers.last.content.single.id, 'inside');
+      expect(source().layers.first.content.single.id, 'outside');
+      expect(source().layers[1].content.single.id, 'hidden-shape');
+      await areaAction(tester, bloc, 'Move to layer');
+      await tester.tap(find.text('Create layer'));
+      await tester.pumpAndSettle();
+      await tester.enterText(name, 'Other');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(source().layers.last.name, 'Other');
+      expect(source().layers.last.content.single.id, 'inside');
+      expect(bloc.state.pageName, '4.Fifth');
+      expect(bloc.state.page, active);
+    },
+  );
+
+  testWidgets('offscreen pack and delete actions preserve the active page', (
+    tester,
+  ) async {
+    final bloc = await pumpPages(tester, secondPage: secondPage);
+    await areaAction(tester, bloc, 'Add to pack');
+    expect(find.byType(AssetDialog), findsOneWidget);
+    expect(bloc.state.pageName, '4.Fifth');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await areaAction(tester, bloc, 'Delete');
+    expect(bloc.state.data!.getPage('1.Second')!.areas, isEmpty);
+    expect(bloc.state.pageName, '4.Fifth');
+  });
+
+  testWidgets(
+    'ranges use visible document numbers and block invalid deletion',
+    (tester) async {
+      final bloc = await pumpPages(tester);
+      bloc.add(PageRenamed('0.First', 'Books/One'));
+      await tester.pumpAndSettle();
+      bloc.add(PageRemoved('2.Third'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Pages'));
+      await tester.tap(find.byTooltip('Sort by name'));
+      await tester.pumpAndSettle();
+      final tile = tester.widget<EditableListTile>(
+        find.widgetWithText(EditableListTile, 'Second'),
+      );
+      final select = tile.actions!.whereType<MenuItemButton>().first;
+      select.onPressed!();
+      await tester.pumpAndSettle();
+      final range = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Pages',
+      );
+      expect(tester.widget<TextField>(range).controller!.text, '2');
+      bool canDelete() =>
+          tester
+              .widget<IconButton>(
+                find.byWidgetPredicate(
+                  (w) => w is IconButton && w.tooltip == 'Delete',
+                ),
+              )
+              .onPressed !=
+          null;
+      for (final invalid in ['29', '1', '2-4', '']) {
+        await tester.enterText(range, invalid);
+        await tester.pumpAndSettle();
+        expect(canDelete(), isFalse);
+        await tester.enterText(range, '4');
+        await tester.pumpAndSettle();
+        expect(canDelete(), isTrue);
+        final selected = tester
+            .widgetList<EditableListTile>(find.byType(EditableListTile))
+            .where((tile) => tile.selected);
+        expect(selected.single.initialValue, 'Fourth');
+      }
+    },
+  );
+
+  testWidgets(
+    'area destinations preserve document numbers and reject invalid ranges',
+    (tester) async {
+      final bloc = await pumpPages(tester);
+      bloc.add(const PageRemoved('2.Third'));
+      await tester.pumpAndSettle();
+      const area = Area(
+        name: 'A4',
+        width: 794,
+        height: 1123,
+        position: Point(0, 0),
+      );
+      final context = tester.element(find.byType(PagesView));
+      final actions = buildAreaContextMenu(
+        bloc,
+        bloc.state as DocumentLoadSuccess,
+        area,
+        context.read<SettingsCubit>(),
+        pop: false,
+        pageName: '1.Second',
+      )(context);
+      final duplicate = actions.whereType<ContextMenuItem>().singleWhere(
+        (action) => action.label == 'Duplicate',
+      );
+      duplicate.onPressed!();
+      await tester.pumpAndSettle();
+      final range = find.descendant(
+        of: find.byType(pages_dialog.SelectPagesDialog),
+        matching: find.byType(TextField),
+      );
+      bool canSubmit() =>
+          tester
+              .widget<ElevatedButton>(
+                find.widgetWithText(ElevatedButton, 'Select'),
+              )
+              .onPressed !=
+          null;
+      expect(find.widgetWithText(CheckboxListTile, 'Second'), findsNothing);
+      final fourth = find.widgetWithText(CheckboxListTile, 'Fourth');
+      expect(
+        tester.widget<CheckboxListTile>(fourth).subtitle,
+        isA<Text>().having((text) => text.data, 'page', 'Page 4'),
+      );
+      await tester.tap(fourth);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(range).controller!.text, '4');
+      for (final invalid in ['49', '2', '3', '1-4']) {
+        await tester.enterText(range, invalid);
+        await tester.pumpAndSettle();
+        expect(canSubmit(), isFalse);
+        expect(tester.widget<CheckboxListTile>(fourth).value, isFalse);
+        await tester.enterText(range, '4');
+        await tester.pumpAndSettle();
+        expect(canSubmit(), isTrue);
+        expect(tester.widget<CheckboxListTile>(fourth).value, isTrue);
+      }
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Select'));
+      await tester.pumpAndSettle();
+      final data = bloc.state.data!;
+      expect(data.getPage('3.Fourth')!.areas.single.name, 'A4');
+      expect(data.getPage('1.Second')!.areas, isEmpty);
+      expect(bloc.state.pageName, '4.Fifth');
+    },
+  );
+
+  testWidgets('insert after keeps the selected folder and page order', (
+    tester,
+  ) async {
+    final bloc = await pumpPages(tester, lastName: 'Books/One');
+    await tester.tap(find.text('Books'));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Insert after'));
+    await tester.pumpAndSettle();
+    final state = bloc.state as DocumentLoadSuccess;
+    expect(state.data.getPages().last, 'Books/Page 6');
+    expect(state.pageName, '5.Books/Page 6');
+    expect(find.text('Page 6'), findsOneWidget);
+  });
+
+  testWidgets(
+    'duplicating an active nested page keeps its live layers and folder',
+    (tester) async {
+      final bloc = await pumpPages(
+        tester,
+        lastName: 'Books/One',
+        livePage: const DocumentPage(
+          layers: [DocumentLayer(id: 'edited', name: 'Ink')],
+        ),
+        invisibleLayers: {'edited'},
+      );
+      await tester.tap(find.text('Books'));
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+      final tile = tester.widget<EditableListTile>(
+        find.widgetWithText(EditableListTile, 'One'),
+      );
+      final duplicate = tile.actions!.whereType<MenuItemButton>().singleWhere(
+        (action) => (action.child as Text).data == 'Duplicate',
+      );
+      duplicate.onPressed!();
+      await tester.pumpAndSettle();
+      final state = bloc.state as DocumentLoadSuccess;
+      expect(state.data.getPages(), containsAll(['Books/One', 'Books/One 1']));
+      final copied = state.page.layers.single;
+      expect(copied.name, 'Ink');
+      expect(copied.id, isNot('edited'));
+      expect(state.isLayerVisible(copied.id), isFalse);
+      bloc.add(LayerVisibilityChanged(copied.id!, true));
+      await tester.pumpAndSettle();
+      expect(
+        (bloc.state as DocumentLoadSuccess).isLayerVisible('edited'),
+        isFalse,
+      );
+    },
+  );
 
   testWidgets('a folder matching the active page ID stays independent', (
     tester,

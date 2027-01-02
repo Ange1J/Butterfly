@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -6,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:archive/archive.dart';
 import 'package:butterfly/bloc/document_bloc.dart';
 import 'package:butterfly/cubits/editor_controller.dart';
+import 'package:butterfly/cubits/editor_session.dart';
 import 'package:butterfly/cubits/settings.dart';
 import 'package:butterfly/cubits/transform.dart';
 import 'package:butterfly/embed/embedding.dart';
@@ -14,12 +16,15 @@ import 'package:butterfly/models/viewport.dart';
 import 'package:butterfly/renderers/renderer.dart';
 import 'package:butterfly/renderers/foregrounds/select.dart';
 import 'package:butterfly/services/asset.dart';
+import 'package:butterfly/services/batch_export.dart';
+import 'package:butterfly/services/document_state.dart';
 import 'package:butterfly/view_painter.dart';
 import 'package:butterfly_api/butterfly_api.dart';
 import 'package:butterfly_api/butterfly_text.dart' as text;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:lw_file_system/lw_file_system.dart';
 import 'package:material_leap/material_leap.dart';
 import 'package:mocktail/mocktail.dart';
@@ -312,7 +317,7 @@ void main() {
 
     editorController = EditorController(
       settingsCubit,
-      TransformCubit(1),
+      TransformCubit(1, settings: settingsCubit),
       CameraViewport.unbaked(),
     );
     windowCubit = WindowCubit(fullScreen: false);
@@ -461,6 +466,45 @@ void main() {
     expect(renderers.last.id, 'back');
     expect(await selectAtOverlap(), renderers.last.expandedRect);
   });
+
+  test(
+    'arranging a selection preserves its order and layer boundaries',
+    () async {
+      final shape = ShapeElement(
+        firstPosition: const Point(20, 20),
+        secondPosition: const Point(60, 60),
+      );
+      bloc.add(
+        ElementsCreated([
+          for (final id in ['a', 'b', 'c']) shape.copyWith(id: id),
+        ]),
+      );
+      await _settleBlocEvents();
+      bloc.add(const LayerCreated(id: 'top'));
+      await _settleBlocEvents();
+      bloc.add(ElementsCreated([shape.copyWith(id: 'd')], layer: 'top'));
+      await _settleBlocEvents();
+
+      Future<void> arrange(
+        Arrangement action,
+        List<String> ids,
+        String order,
+      ) async {
+        bloc.add(ElementsArranged(action, ids));
+        await _settleBlocEvents();
+        expect(bloc.state.page!.content.map((e) => e.id).join(), order);
+        expect(
+          editorController.rendererCubit.renderers.map((r) => r.id).join(),
+          order,
+        );
+      }
+
+      await arrange(.back, ['b', 'c'], 'bcad');
+      await arrange(.front, ['c', 'b'], 'abcd');
+      await arrange(.forward, ['c'], 'abcd');
+      await arrange(.backward, ['b', 'c'], 'bcad');
+    },
+  );
 
   test(
     'issue #1424: bringing a moved element to front keeps its new position',
@@ -1586,6 +1630,112 @@ void main() {
     expect(secondRenderer.disposeCalls, 0);
   });
 
+  test('diagonal eraser drag crosses a pen in a rotated view', () async {
+    await bloc.load();
+    final handler = EraserHandler(EraserTool(strokeWidth: 10));
+    addTearDown(() => handler.dispose(bloc));
+    final context = _ToolEventContext();
+    when(() => context.getDocumentBloc()).thenReturn(bloc);
+    when(() => context.getEditorController()).thenReturn(editorController);
+    when(() => context.getState())
+        .thenAnswer((_) => bloc.state as DocumentLoadSuccess);
+    when(() => context.getPage())
+        .thenAnswer((_) => (bloc.state as DocumentLoadSuccess).page);
+    when(() => context.refreshForegrounds()).thenAnswer((_) async {});
+    final transform = editorController.transformCubit;
+    transform.teleport(Offset.zero, 1.401, 6.2 * pi / 180);
+    bloc.add(
+      ElementsCreated([
+        PenElement(
+          id: 'cross',
+          points: const [PathPoint(10, 80), PathPoint(90, 20)],
+        ),
+      ]),
+    );
+    await _settleBlocEvents();
+    await handler.onPointerDown(
+      PointerDownEvent(
+        position: transform.state.globalToLocal(const Offset(20, 10)),
+      ),
+      context,
+    );
+    await handler.onPointerUp(
+      PointerUpEvent(
+        position: transform.state.globalToLocal(const Offset(80, 90)),
+      ),
+      context,
+    );
+    await _settleBlocEvents();
+    final pens = (bloc.state as DocumentLoadSuccess).page.layers.single.content
+        .cast<PenElement>();
+    expect(pens, hasLength(2));
+    expect(pens.first.points.last.x, closeTo(42, 1e-6));
+    expect(pens.last.points.first.x, closeTo(58, 1e-6));
+  });
+
+  test('pan during page setup cannot leave a stale visibility index', () async {
+    const size = Size(200, 200);
+    final cubit = editorController.rendererCubit;
+    final state = (bloc.state as DocumentLoadSuccess).copyWith(
+      page: DocumentPage(
+        layers: [
+          DocumentLayer(
+            id: 'second-page-layer',
+            content: [
+              PenElement(
+                id: 'stroke',
+                points: const [PathPoint(10, 70), PathPoint(90, 70)],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final loading = cubit.loadElements(editorController, state);
+    // A transform notification queries the previous viewport during setup.
+    cubit.visibleRenderers(Offset.zero & size);
+    await loading;
+    editorController.transformCubit.teleport(
+      const Offset(-10, 0),
+      0.518,
+      -pi / 4,
+    );
+    await cubit.bake(editorController, state, viewportSize: size, reset: true);
+    expect(
+      cubit.state.cameraViewport.visibleElements.map((r) => r.element.id),
+      ['stroke'],
+    );
+    final pixels = await _renderViewportPixels(state, editorController, size);
+    expect(pixels, contains(lessThan(200)));
+  });
+
+  test('a delayed bake respects layers made visible while waiting', () async {
+    const size = Size(200, 200);
+    await bloc.load();
+    bloc.add(
+      ElementsCreated([
+        PenElement(
+          id: 'stroke',
+          points: const [PathPoint(10, 70), PathPoint(90, 70)],
+        ),
+      ]),
+    );
+    await _settleBlocEvents();
+    bloc.add(const LayerVisibilityChanged('second-page-layer', false));
+    await _settleBlocEvents();
+    final pending = bloc.delayedBake(viewportSize: size, reset: true);
+    bloc.add(const LayerVisibilityChanged('second-page-layer', true));
+    await _settleBlocEvents();
+    await pending;
+    final state = bloc.state as DocumentLoadSuccess;
+    expect(state.invisibleLayers, isEmpty);
+    final viewport = editorController.rendererCubit.state.cameraViewport;
+    expect(viewport.baked, isTrue);
+    expect(viewport.invisibleLayers, isEmpty);
+    final pixels = await _renderViewportPixels(state, editorController, size);
+    expect(pixels, contains(lessThan(200)));
+  });
+
   test('failed visible renderer is retried', () async {
     await bloc.close();
     await editorController.close();
@@ -1685,6 +1835,28 @@ void main() {
     expect(renderer.renderedScale, isNull);
   });
 
+  test('waypoint edits protect existing destinations and allow explicit replacement', () async {
+    const first = Waypoint('First', Point(10, 20), 1);
+    const second = Waypoint('Second', Point(40, 50), 2);
+    final collision = second.copyWith(name: first.name);
+    bloc
+      ..add(const WaypointCreated(first))
+      ..add(const WaypointCreated(second))
+      ..add(WaypointCreated(collision))
+      ..add(WaypointChanged(second.name, collision));
+    await _settleBlocEvents();
+    expect(bloc.state.page!.waypoints, [first, second]);
+    bloc
+      ..add(WaypointRemoved(second.name))
+      ..add(WaypointChanged(first.name, collision));
+    await _settleBlocEvents();
+    expect(bloc.state.page!.waypoints, [collision]);
+    const origin = Waypoint(null, Point(13, 26), 2);
+    bloc.add(const WaypointChanged(null, origin));
+    await _settleBlocEvents();
+    expect(bloc.state.page!.getOriginWaypoint(), origin);
+  });
+
   test('a page named after another page ID stays independent', () async {
     final initial = bloc.state as DocumentLoadSuccess;
     final firstId = initial.data.getPages(true).first;
@@ -1709,6 +1881,116 @@ void main() {
     expect(state.data.getPage(firstId)?.areas, [area]);
     expect(state.page.areas, isEmpty);
   });
+
+  Future<DocumentLoadSuccess> send(DocumentEvent event) async {
+    final change = bloc.stream.first;
+    bloc.add(event);
+    final state = await change;
+    await _settleBlocEvents();
+    return state as DocumentLoadSuccess;
+  }
+
+  Future<void> drawTwoLayers() async {
+    await bloc.load();
+    Future<DocumentLoadSuccess> draw(String id, double y) => send(
+      ElementsCreated([
+        PenElement(id: id, points: [PathPoint(10, y), PathPoint(90, y)]),
+      ]),
+    );
+    await draw('bottom', 30);
+    await send(const LayerCreated(id: 'top'));
+    await send(const CurrentLayerChanged('top'));
+    await draw('top-stroke', 70);
+  }
+
+  test(
+    'hiding or removing the active layer keeps new strokes visible',
+    () async {
+      await drawTwoLayers();
+      await send(const LayerVisibilityChanged('top', false));
+      expect(bloc.state.currentLayer, 'second-page-layer');
+      await send(const LayersMerged(['top'], true));
+      expect(bloc.state.currentLayer, 'second-page-layer');
+      await send(const LayerCreated(id: 'active'));
+      await send(const CurrentLayerChanged('active'));
+      await send(const LayerRemoved('active'));
+      final state = await send(ElementsCreated([PenElement(id: 'new-stroke')]));
+      expect(state.currentLayer, 'second-page-layer');
+      expect(state.getLayer().content.last.id, 'new-stroke');
+      expect(state.isLayerVisible('top'), isFalse);
+      expect(state.page.getLayer('top').content.single.id, 'top-stroke');
+    },
+  );
+
+  test('moving a selection keeps existing target members in place', () async {
+    await drawTwoLayers();
+    bloc.add(const ElementsLayerMoved(['bottom', 'top-stroke'], 'top'));
+    await _settleBlocEvents();
+    final page = bloc.state.page!;
+    expect(page.getLayer('second-page-layer').content, isEmpty);
+    expect(page.getLayer('top').content.map((element) => element.id), [
+      'top-stroke',
+      'bottom',
+    ]);
+  });
+
+  test(
+    'a missing or unchanged move target leaves the document intact',
+    () async {
+      await drawTwoLayers();
+      final before = bloc.state;
+      bloc.add(const ElementsLayerMoved(['bottom'], 'deleted-layer'));
+      await _settleBlocEvents();
+      expect(bloc.state, same(before));
+      bloc.add(const ElementsLayerMoved(['top-stroke'], 'top'));
+      await _settleBlocEvents();
+      expect(bloc.state, same(before));
+    },
+  );
+
+  test('merge down keeps both strokes after zooming', () async {
+    await drawTwoLayers();
+    const size = Size(200, 200);
+    final cubit = editorController.rendererCubit;
+    await cubit.bake(
+      editorController,
+      bloc.state as DocumentLoadSuccess,
+      viewportSize: size,
+      reset: true,
+    );
+    bloc.add(const LayersMerged(['top', 'second-page-layer'], false));
+    await _settleBlocEvents();
+    editorController.transformCubit.teleport(Offset.zero, 2);
+    final state = bloc.state as DocumentLoadSuccess;
+    await cubit.bake(editorController, state, viewportSize: size, reset: true);
+    expect(cubit.renderers.map((r) => r.layer), ['top', 'top']);
+    final pixels = await _renderViewportPixels(state, editorController, size);
+    for (final y in [60, 140]) {
+      expect(pixels[(200 * y + 80) * 4], lessThan(200));
+    }
+  });
+
+  test(
+    'removing a layer discards its strokes and preserves hidden layers',
+    () async {
+      await drawTwoLayers();
+      bloc.add(const LayerVisibilityChanged('second-page-layer', false));
+      await _settleBlocEvents();
+      bloc.add(const LayerRemoved('top'));
+      await _settleBlocEvents();
+      final state = bloc.state as DocumentLoadSuccess;
+      expect(state.isLayerVisible('second-page-layer'), isFalse);
+      expect(state.isLayerVisible(state.currentLayer), isTrue);
+      expect(state.page.layers.last.id, state.currentLayer);
+      expect(state.getLayer().content, isEmpty);
+      bloc.add(const LayerVisibilityChanged('second-page-layer', true));
+      await _settleBlocEvents();
+      expect(
+        editorController.rendererCubit.renderers.map((r) => r.element.id),
+        ['bottom'],
+      );
+    },
+  );
 
   test('duplicating layers creates new layers with new element ids', () async {
     final firstElement = ShapeElement(
@@ -1752,7 +2034,7 @@ void main() {
       editorController.rendererCubit.renderers.map(
         (renderer) => renderer.layer,
       ),
-      containsAll([layers[1].id, layers[3].id]),
+      layers.map((layer) => layer.id),
     );
   });
 
@@ -1930,6 +2212,479 @@ void main() {
       expect(editorController.saveCubit.state.saved, saved);
     },
   );
+
+  test(
+    'navigation and layer selection keep redo until the next edit',
+    () async {
+      final other = bloc.state.data!.getPages(true).first;
+      await send(PageChanged(other));
+      expect(bloc.canUndo, isFalse);
+      await send(const LayerCreated(id: 'ink'));
+      await send(const CurrentLayerChanged('ink'));
+      await send(ElementsCreated([PenElement(id: 'stroke')]));
+      await send(const CurrentLayerChanged('first-page-layer'));
+      bloc.undo();
+      expect(bloc.state.page!.content, isEmpty);
+      await send(const LayerVisibilityChanged('ink', false));
+      await send(const LayerChanged('ink', name: ''));
+      expect(bloc.canRedo, isTrue);
+      bloc.redo();
+      expect(bloc.state.page!.content.single.id, 'stroke');
+      expect(bloc.state.currentLayer, 'first-page-layer');
+      expect((bloc.state as DocumentLoadSuccess).invisibleLayers, {'ink'});
+      bloc.undo();
+      await send(ElementsCreated([PenElement(id: 'replacement')]));
+      expect(bloc.canRedo, isFalse);
+    },
+  );
+
+  // Drafts can emit intermediate states before the requested page is active.
+  Future<DocumentLoadSuccess> switchPage(String name) async {
+    final switched = bloc.stream.firstWhere((s) => s.pageName == name);
+    bloc.add(PageChanged(name));
+    return await switched as DocumentLoadSuccess;
+  }
+
+  test(
+    'page changes retain strokes queued during background encoding',
+    () async {
+      final original = await send(
+        ElementsCreated(List.generate(100, (i) => PenElement(id: 'old-$i'))),
+      );
+      final target = original.data.getPages(true).first;
+      final switched = switchPage(target);
+      bloc.add(
+        ElementsCreated(
+          [PenElement(id: 'late')],
+          pageName: original.pageName,
+          layer: original.currentLayer,
+        ),
+      );
+      await switched;
+      final result = await switchPage(original.pageName);
+      expect(result.page.content.map((e) => e.id), contains('late'));
+      await _settleBlocEvents();
+    },
+  );
+
+  (PolygonHandler, EventContext) startPolygon() {
+    final context = _ToolEventContext();
+    when(() => context.getDocumentBloc()).thenReturn(bloc);
+    when(() => context.getCameraTransform())
+        .thenReturn(const CameraTransform());
+    when(() => context.refreshForegrounds()).thenAnswer((_) async {});
+    final handler = PolygonHandler(PolygonTool());
+    editorController.toolCubit.replace(ToolRuntimeState(handler: handler));
+    return (handler, context);
+  }
+
+  test('deleting a page discards its unfinished polygon', () async {
+    final (handler, context) = startPolygon();
+    handler.addPoint(context, const Offset(10, 10));
+    await send(PageRemoved(bloc.state.pageName!));
+    expect(handler.rendererStates, isEmpty);
+    handler.dispose(bloc);
+    await _settleBlocEvents();
+    expect(bloc.state.page!.content, isEmpty);
+  });
+
+  for (final edit in [false, true]) {
+    test(
+      'page changes finish a polygon on its original page and layer (edit: $edit)',
+      () async {
+        final original = bloc.state as DocumentLoadSuccess;
+        final (handler, context) = startPolygon();
+        if (edit) {
+          final polygon = PolygonElement(
+            id: 'existing',
+            points: const [PolygonPoint(10, 10), PolygonPoint(30, 20)],
+          );
+          await send(ElementsCreated([polygon]));
+          handler.editElement(polygon, original.pageName);
+        } else {
+          handler.addPoint(context, const Offset(10, 10));
+        }
+        handler.addPoint(context, const Offset(50, 50));
+        final target = original.data.getPages(true).first;
+        final switched = await send(PageChanged(target));
+        expect(switched.page.content, isEmpty);
+        expect(handler.rendererStates, isEmpty);
+        handler.dispose(bloc);
+        final result = await switchPage(original.pageName);
+        final layer = result.page.layers.single;
+        expect(layer.id, original.currentLayer);
+        final polygon = layer.content.single as PolygonElement;
+        expect(polygon.points, hasLength(edit ? 3 : 2));
+        await _settleBlocEvents();
+      },
+    );
+  }
+
+  test('page changes and session restore keep other layers hidden', () async {
+    final second = bloc.state.pageName!;
+    final first = bloc.state.data!.getPages(true).first;
+    await send(const LayerVisibilityChanged('second-page-layer', false));
+    final target = await send(PageChanged(first));
+    expect(target.currentLayer, 'first-page-layer');
+    final copy = await send(LayersMerged(['second-page-layer'], true, second));
+    final duplicate = copy.data.getPage(second)!.layers.last.id!;
+    expect(duplicate, isNot('second-page-layer'));
+    expect(copy.isLayerVisible(duplicate), isFalse);
+    await send(LayerRemoved(duplicate, pageName: second));
+    final edited = await send(ElementsCreated([PenElement(id: 'drawn')]));
+    expect(edited.page.layers.single.content.single.id, 'drawn');
+    final session = EditorSessionCubit.buildInitial(
+      document: target.data,
+      page: target.page,
+      fallbackPageName: first,
+      fallbackLocks: const PersistentLockState(),
+      restored: PersistedDocumentState(
+        layers: PersistedLayerState(invisibleLayers: target.invisibleLayers),
+      ),
+    );
+    expect(session.layers.invisibleLayers, {'second-page-layer'});
+    final back = await send(PageChanged(second));
+    expect(back.currentLayer, isNot('first-page-layer'));
+    expect(back.isLayerVisible(back.currentLayer), isTrue);
+    expect(back.page.layers.single.content, isEmpty);
+  });
+
+  test('page changes restore only visible layers that still exist', () async {
+    final initial = bloc.state as DocumentLoadSuccess;
+    final first = initial.data.getPages(true).first;
+    final second = initial.pageName;
+    await bloc.close();
+    final transform = TransformCubit(1);
+    final session = EditorSessionCubit(
+      service: DocumentStateService(fileSystem.buildDocumentStateSystem()),
+      transformCubit: transform,
+      initialState: PersistedDocumentState(pageName: second),
+    );
+    addTearDown(session.close);
+    editorController = EditorController(
+      settingsCubit,
+      transform,
+      const CameraViewport.unbaked(),
+      editorSessionCubit: session,
+    );
+    bloc = DocumentBloc(
+      fileSystem,
+      editorController,
+      windowCubit,
+      initial.data,
+      const AssetLocation(path: 'test-note.bfly'),
+      null,
+      initial.page,
+      second,
+    );
+
+    Future<void> selectMiddle(String id) async {
+      await send(LayerCreated(id: id));
+      await send(LayerCreated(id: '$id-top'));
+      await send(CurrentLayerChanged(id));
+    }
+
+    await selectMiddle('a');
+    await send(PageChanged(first));
+    await selectMiddle('b');
+    final edited = await send(
+      ElementsCreated([PenElement(id: 'late')], pageName: second),
+    );
+    expect(
+      edited.data.getPage(second)!.getLayer('a').content.single.id,
+      'late',
+    );
+    expect((await send(PageChanged(second))).currentLayer, 'a');
+    expect((await send(PageChanged(first))).currentLayer, 'b');
+    await send(const LayerVisibilityChanged('a', false));
+    expect((await send(PageChanged(second))).currentLayer, 'a-top');
+    await send(LayerRemoved('b', pageName: first));
+    expect((await send(PageChanged(first))).currentLayer, 'b-top');
+    await send(const LayerVisibilityChanged('first-page-layer', false));
+    await send(const LayerRemoved('first-page-layer'));
+    bloc.undo();
+    expect(session.state.layers.invisibleLayers, contains('first-page-layer'));
+    bloc.redo();
+    expect(
+      session.state.layers.invisibleLayers,
+      isNot(contains('first-page-layer')),
+    );
+  });
+
+  test(
+    'presentation frames keep pending tools, presets and layer visibility',
+    () async {
+      await drawTwoLayers();
+      await send(const LayerVisibilityChanged('top', false));
+      await send(ToolCreated(RulerTool(id: 'pending')));
+      final edited = await send(
+        ExportPresetCreated('Poster', [const AreaPreset(name: 'A')]),
+      );
+      final change = bloc.stream.first;
+      bloc.add(const PresentationModeEntered(AnimationTrack(), false));
+      final state = await change as DocumentPresentationState;
+      expect(state.invisibleLayers, {'top'});
+      final tick = bloc.stream.first;
+      bloc.add(const PresentationTick(1));
+      final frame = await tick as DocumentPresentationState;
+      expect(frame.invisibleLayers, {'top'});
+      expect(state.info, edited.info);
+      final saved = (await frame.saveData()).getInfo()!;
+      expect(saved.tools.last.id, 'pending');
+      expect(saved.exportPresets.last.name, 'Poster');
+      expect(bloc.canUndo, isFalse);
+      await send(const PresentationModeExited());
+      bloc.undo();
+      expect(bloc.state, isA<DocumentLoadSuccess>());
+      expect(bloc.state.info!.exportPresets, isEmpty);
+    },
+  );
+
+  test(
+    'area renames preserve bounds and preset references and reject duplicates',
+    () async {
+      const a = Area(name: 'A', position: Point(0, 0), width: 10, height: 10);
+      const b = Area(name: 'B', position: Point(30, 0), width: 10, height: 10);
+      final other = bloc.state.data!.getPages(true).first;
+      final page = bloc.state.pageName!;
+      await send(
+        AreasCreated([
+          const AreaPreset(area: a),
+          const AreaPreset(area: b),
+          AreaPreset(page: other, area: a),
+        ]),
+      );
+      await send(
+        ExportPresetCreated('Poster', [
+          AreaPreset(page: page, name: 'A'),
+          const AreaPreset(page: 'Page 1', name: 'A'),
+          AreaPreset(page: page, name: 'A', area: a),
+          const AreaPreset(name: 'A'),
+        ]),
+      );
+      final active = await send(const CurrentAreaChanged('A'));
+      bloc.add(AreaChanged('A', a.copyWith(name: 'B')));
+      await _settleBlocEvents();
+      expect(bloc.state, same(active));
+      final changed = await send(AreaChanged('A', a.copyWith(name: 'C')));
+      expect(changed.currentArea?.name, 'C');
+      expect(bloc.isInBounds(const Offset(5, 5)), isTrue);
+      expect(bloc.isInBounds(const Offset(30, 5)), isFalse);
+      final offscreen = await send(
+        AreaChanged('A', a.copyWith(name: 'D'), false, other),
+      );
+      final source = DocumentExportSource(
+        bloc,
+        offscreen,
+        const ImageExportOptions(width: 10, height: 10),
+      );
+      final items = source.fromPreset(source.presets.single);
+      expect(items.map((e) => e.name), ['C', 'D', 'A', 'C']);
+    },
+  );
+
+  test(
+    'a name-based action changes or removes only the first legacy duplicate',
+    () async {
+      const a = Area(name: 'A', position: Point(0, 0), width: 10, height: 10);
+      final b = a.copyWith(position: const Point(30, 0));
+      final added = await send(
+        PagesAdded([
+          PageAddedDetails(page: DocumentPage(areas: [a, b])),
+        ]),
+      );
+      final updated = a.copyWith(width: 20);
+      final changed = await send(AreaChanged('A', updated));
+      expect(changed.page.areas, [updated, b]);
+      final removed = await send(
+        AreasRemoved([AreaPreset(page: added.pageName, name: 'A')]),
+      );
+      expect(removed.page.areas, [b]);
+    },
+  );
+
+  test(
+    'queued page imports bind presets to the explicit target and actual IDs',
+    () async {
+      final target = bloc.state.data!.getPages(true).first;
+      final event = PagesAdded(
+        [PageAddedDetails(name: target)],
+        targetPage: target,
+        exportPresets: [
+          ExportPreset(
+            name: 'Poster',
+            areas: [
+              const AreaPreset(),
+              AreaPreset(page: target),
+            ],
+          ),
+        ],
+      );
+      final payload = jsonEncode(event.toJson());
+      final completed = bloc.stream.cast<DocumentLoadSuccess>().skip(1).first;
+      for (var i = 0; i < 2; i++) {
+        bloc.add(
+          DocumentEvent.fromJson(jsonDecode(payload) as Map<String, dynamic>),
+        );
+      }
+      final state = await completed;
+      await _settleBlocEvents();
+      final imported = state.data.getPages(true).skip(2);
+      final presets = state.info.exportPresets;
+      expect(imported, hasLength(2));
+      expect(presets.map((e) => e.name).toSet(), hasLength(2));
+      expect(presets.map((e) => e.areas.map((a) => a.page)), [
+        for (final id in imported) [target, id],
+      ]);
+    },
+  );
+
+  test(
+    'export presets follow renamed, reordered and renumbered pages',
+    () async {
+      final second = bloc.state.pageName!;
+      final first = bloc.state.data!.getPages(true).first;
+      await send(
+        ExportPresetCreated('Poster', [
+          AreaPreset(page: second, name: 'Cover', quality: 2),
+          const AreaPreset(page: 'Page 2'),
+          AreaPreset(page: first),
+          const AreaPreset(),
+        ]),
+      );
+      final renamed = await send(PageRenamed(second, 'Updated'));
+      await send(PageReordered(renamed.pageName, 0));
+      final expanded = await send(
+        const PagesAdded([
+          PageAddedDetails(name: 'New', index: 0),
+          PageAddedDetails(name: 'Other', index: 1),
+        ]),
+      );
+      final reopened = NoteData.fromData(await expanded.saveBytes());
+      final preset = reopened.getInfo()!.exportPresets.single;
+      expect(preset.areas.map((a) => a.page), [
+        '2.Updated',
+        '2.Updated',
+        '3.Page 1',
+        '',
+      ]);
+      expect(preset.areas.first.quality, 2);
+    },
+  );
+
+  test(
+    'renaming a page during image import keeps both edits on disk',
+    () async {
+      final oldId = bloc.state.pageName!;
+      final edits = bloc.stream.cast<DocumentLoadSuccess>().take(2).toList();
+      bloc
+        ..add(
+          ElementsCreated([
+            ImageElement(
+              id: 'photo',
+              source: Uri.dataFromBytes(
+                img.encodePng(img.Image(width: 1, height: 1)),
+                mimeType: 'image/png',
+              ).toString(),
+              width: 1,
+              height: 1,
+            ),
+          ]),
+        )
+        ..add(PageRenamed(oldId, 'Updated'));
+      final saved = NoteData.fromData(await (await edits).last.saveBytes());
+      expect(saved.getPages(), ['Page 1', 'Updated']);
+      expect(saved.getPage('Updated')!.content.single.id, 'photo');
+    },
+  );
+
+  test(
+    'deleting a duplicate image preserves the original across save and reopen',
+    () async {
+      await bloc.load();
+      final png = img.encodePng(img.Image(width: 16, height: 16));
+      final original = await send(
+        ElementsCreated([
+          ImageElement(
+            id: 'photo',
+            source: Uri.dataFromBytes(png, mimeType: 'image/png').toString(),
+            width: 16,
+            height: 16,
+          ),
+        ]),
+      );
+      final source = original.page.content.single.sources.single;
+      final copy = await send(
+        PagesAdded([
+          PageAddedDetails(page: original.page, name: 'Page 2', index: 2),
+        ]),
+      );
+      expect(copy.pageName, isNot(original.pageName));
+      expect(copy.page.content.single.sources.single, source);
+      final edited = await send(const ElementsRemoved(['photo']));
+      final reopened = NoteData.fromData(await edited.saveBytes());
+      expect(reopened.getPage(copy.pageName)!.content, isEmpty);
+      expect(reopened.getPage(original.pageName)!.content.single.sources, [
+        source,
+      ]);
+      expect(reopened.getAsset(source), png);
+
+      final cleared = await send(
+        ElementsRemoved(['photo'], pageName: original.pageName),
+      );
+      expect(cleared.data.getAsset(source), isNull);
+    },
+  );
+
+  test('deleting one PDF page keeps the bytes used by another page', () async {
+    final first = bloc.state.data!.getPages(true).first;
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final imported = await send(
+      ElementsCreated([
+        PdfElement(
+          id: 'first',
+          source: Uri.dataFromBytes(
+            bytes,
+            mimeType: 'application/pdf',
+          ).toString(),
+          page: 0,
+          width: 100,
+          height: 100,
+        ),
+      ], pageName: first),
+    );
+    final pdf = imported.data.getPage(first)!.content.single as PdfElement;
+    await send(ElementsCreated([pdf.copyWith(id: 'second', page: 1)]));
+    final edited = await send(const ElementsRemoved(['second']));
+    final reopened = NoteData.fromData(await edited.saveBytes());
+    expect(reopened.getPage(first)!.content.single.sources, [pdf.source]);
+    expect(reopened.getAsset(pdf.source), bytes);
+  });
+
+  test('an offscreen background protects its image until removed', () async {
+    final png = img.encodePng(img.Image(width: 8, height: 8));
+    final original = await send(
+      ElementsCreated([
+        ImageElement(
+          id: 'photo',
+          source: Uri.dataFromBytes(png, mimeType: 'image/png').toString(),
+          width: 8,
+          height: 8,
+        ),
+      ]),
+    );
+    final source = original.page.content.single.sources.single;
+    final first = original.data.getPages(true).first;
+    await send(
+      DocumentBackgroundsChanged([
+        Background.image(source: source, width: 8, height: 8),
+      ], pageName: first),
+    );
+    final edited = await send(const ElementsRemoved(['photo']));
+    expect(edited.data.getAsset(source), png);
+    final cleared = await send(DocumentBackgroundsChanged([], pageName: first));
+    expect(cleared.data.getAsset(source), isNull);
+  });
 
   test('page navigation keeps the shared asset service alive', () async {
     final state = bloc.state as DocumentLoadSuccess;
@@ -2460,6 +3215,62 @@ void main() {
 
     expect(existingRenderer.buildCalls, existingBuildsAfterReset);
     expect(addedRenderer.buildCalls, greaterThan(0));
+  });
+
+  test('zooming into a cached stroke reveals the drawing inside it', () async {
+    when(() => settingsCubit.state).thenReturn(
+      const ButterflySettings(autosave: false, flags: [kInfiniteZoomFlag]),
+    );
+    const size = Size(100, 100);
+    const center = Offset(50, 50);
+    const zoom = 1e8;
+    final camera = editorController.transformCubit;
+    final renderer = editorController.rendererCubit;
+    camera.teleport(const Offset(1000, 1000));
+    PenElement line(String id, double scale, SRGBColor color) => PenElement(
+      id: id,
+      zoom: scale,
+      property: PenProperty(
+        strokeWidth: 10 / scale,
+        thinning: 0,
+        paint: ElementPaint.solid(color: color),
+      ),
+      points: [
+        for (final dx in [-30, -10, 10, 30]) PathPoint(1050 + dx / scale, 1050),
+      ],
+    );
+    bloc.add(
+      ElementsCreated([
+        line('outer', 1, const SRGBColor(0xFFFF0000)),
+        line('inner', zoom, const SRGBColor(0xFF0000FF)),
+      ]),
+    );
+    await _settleBlocEvents();
+    final state = bloc.state as DocumentLoadSuccess;
+    await renderer.bake(editorController, state, viewportSize: size);
+    expect(renderer.state.cameraViewport.baked, isTrue);
+    camera.zoom(zoom, center);
+    await renderer.updateVisibleElements(editorController, bloc);
+
+    Future<void> checkDetail() async {
+      final pixels = await _renderViewportPixels(state, editorController, size);
+      Color sample(int y) {
+        final index = (100 * y + 50) * 4;
+        return Color.fromARGB(
+          255,
+          pixels[index],
+          pixels[index + 1],
+          pixels[index + 2],
+        );
+      }
+
+      expect(sample(50), const Color(0xFF0000FF));
+      expect(sample(60), const Color(0xFFFF0000));
+    }
+
+    await checkDetail();
+    await renderer.bake(editorController, state, viewportSize: size);
+    await checkDetail();
   });
 
   test(
@@ -3591,7 +4402,7 @@ void main() {
       ),
     );
 
-    final xml = editorController.rendererCubit.renderSVG(
+    final xml = await editorController.rendererCubit.renderSVG(
       NoteData(Archive()),
       page,
       const SvgExportOptions(
@@ -3603,6 +4414,7 @@ void main() {
         rotation: pi / 2,
         padding: ExportPadding(top: 7, right: 3, bottom: 11, left: 5),
       ),
+      assetService: (bloc.state as DocumentLoadSuccess).assetService,
     );
     final svg = xml.rootElement;
     final groups = svg.findAllElements('g').toList();

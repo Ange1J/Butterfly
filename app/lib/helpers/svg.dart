@@ -37,6 +37,7 @@ void addSvgImage(
           'width': '${bounds.width}px',
           'height': '${bounds.height}px',
           'xlink:href': href,
+          'preserveAspectRatio': 'none',
           'transform': ?transform,
         },
       );

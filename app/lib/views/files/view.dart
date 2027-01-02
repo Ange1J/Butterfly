@@ -9,6 +9,7 @@ import 'package:butterfly/dialogs/file_system/move.dart';
 import 'package:butterfly/models/defaults.dart';
 import 'package:butterfly/services/import.dart';
 import 'package:butterfly/services/document_state.dart';
+import 'package:butterfly/services/logger.dart';
 import 'package:butterfly/views/files/entity.dart';
 import 'package:butterfly/views/files/grid.dart';
 import 'package:butterfly/views/files/recent.dart';
@@ -18,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:butterfly/src/generated/i18n/app_localizations.dart';
 import 'package:lw_file_system/lw_file_system.dart';
+import 'package:lw_sysapi/lw_sysapi.dart' show SelectedFile;
 import 'package:material_leap/material_leap.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:rxdart/rxdart.dart';
@@ -274,27 +276,47 @@ class FilesViewState extends State<FilesView> {
     _loadFileDates(updated);
   }
 
-  Future<void> _createFile(
-    NoteData? template, {
+  Future<void> _createFile({
+    NoteData? template,
     bool isTextBased = false,
   }) async {
-    template ??= await DocumentDefaults.createTemplate();
-    if (!mounted) return;
-    final suffix = isTextBased ? '.tbfly' : '.bfly';
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => CreateNoteDialog(suffix: suffix),
-    );
-    if (name == null) return;
-    final path = _locationController.text;
     final remote = _remote;
-    final file = await _documentSystem.createFileWithName(
-      directory: path,
-      name: name,
-      suffix: suffix,
-      template.createDocument(name: name).toFile(isTextBased: isTextBased),
+    final documents = _documentSystem;
+    late final FileSystemFile<NoteFile> file;
+    try {
+      template ??=
+          await _templateSystem.getDefaultFile(
+            _templateSystem.storage?.defaults['template'] ??
+                _settingsCubit.state.defaultTemplate,
+          ) ??
+          await DocumentDefaults.createTemplate();
+      if (!mounted || documents != _documentSystem) return;
+      final suffix = isTextBased ? '.tbfly' : '.bfly';
+      final name = await showDialog<String>(
+        context: context,
+        builder: (context) => CreateNoteDialog(suffix: suffix),
+      );
+      if (name == null || !mounted) return;
+      file = await documents.createFileWithName(
+        directory: _locationController.text,
+        name: name,
+        suffix: suffix,
+        template.createDocument(name: name).toFile(isTextBased: isTextBased),
+      );
+    } catch (error, stackTrace) {
+      talker.error('Could not create note', error, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).noteCreationFailed),
+        ),
+      );
+      return;
+    }
+    final pathKey = documentStatePathKeyOrNull(
+      file.location,
+      remoteStorage: remote is RemoteStorage,
     );
-    final pathKey = documentStatePathKeyOrNull(file.location);
     if (pathKey != null) {
       try {
         await DocumentStateService(
@@ -311,6 +333,56 @@ class FilesViewState extends State<FilesView> {
       }
     }
     _updateAsset(file.location, file);
+  }
+
+  Future<void> importSelectedFiles(List<SelectedFile> files) async {
+    if (files.isEmpty) return;
+    final directory = _locationController.text;
+    final documents = _documentSystem;
+    final service = ImportService(
+      context,
+      storage: _remote,
+      path: directory,
+      useDefaultStorage: false,
+    );
+    final template = await _templateSystem.getDefaultFile(
+      _settingsCubit.state.defaultTemplate,
+    );
+    for (final file in files) {
+      final (data, extension, name) = await readImportFile(file);
+      if (!mounted) return;
+      final result = await service.load(
+        data: data,
+        // See https://github.com/LinwoodDev/Butterfly/issues/839
+        type: extension == 'bin' ? '' : extension,
+        document:
+            template?.createDocument(name: name) ??
+            ImportService.createImportDocument(extension, name: name),
+        preserveEncrypted: true,
+      );
+      if (result == null) continue;
+      final noteFile = result.file;
+      final note = noteFile == null ? await result.export() : null;
+      var docName = note?.name ?? noteFile?.display()?.name;
+      if (docName == null || docName.trim().isEmpty) docName = name;
+      final bytes = noteFile == null
+          ? note!.exportAsStream()
+          : Stream.value(noteFile.data);
+      final newFile = await documents.createFileStreamWithName(
+        bytes,
+        directory: directory,
+        name: docName.trim().isEmpty ? null : sanitizeExportFileName(docName),
+        suffix: '.bfly',
+      );
+      if (files.length == 1 && mounted) {
+        await _onFileTap(newFile);
+        return;
+      }
+    }
+
+    // Archive imports write their own files and return no single note to open.
+    // Refresh the directory once after the whole batch has finished.
+    reloadFileSystem();
   }
 
   void _setRemote(ExternalStorage? remote) {
@@ -756,12 +828,7 @@ class FilesViewState extends State<FilesView> {
                         },
                       ),
                       MenuItemButton(
-                        onPressed: () async => _createFile(
-                          await _templateSystem.getDefaultFile(
-                            _templateSystem.storage?.defaults['template'] ??
-                                _settingsCubit.state.defaultTemplate,
-                          ),
-                        ),
+                        onPressed: _createFile,
                         leadingIcon: const PhosphorIcon(
                           PhosphorIconsLight.filePlus,
                           textDirection: .ltr,
@@ -798,7 +865,7 @@ class FilesViewState extends State<FilesView> {
                                           cacheHeight: 18,
                                         ),
                                   child: Text(metadata?.name ?? ''),
-                                  onPressed: () => _createFile(data),
+                                  onPressed: () => _createFile(template: data),
                                 );
                               }).toList() ??
                               [],
@@ -835,8 +902,10 @@ class FilesViewState extends State<FilesView> {
                                           cacheHeight: 18,
                                         ),
                                   child: Text(metadata?.name ?? ''),
-                                  onPressed: () =>
-                                      _createFile(data, isTextBased: true),
+                                  onPressed: () => _createFile(
+                                    template: data,
+                                    isTextBased: true,
+                                  ),
                                 );
                               }).toList() ??
                               [],
@@ -851,75 +920,7 @@ class FilesViewState extends State<FilesView> {
                         ),
                         onPressed: () async {
                           final files = await pickImportFiles();
-                          if (files.isEmpty) return;
-
-                          final defaultTemplate =
-                              _settingsCubit.state.defaultTemplate;
-                          final templateFile = await _templateSystem
-                              .getDefaultFile(defaultTemplate);
-
-                          for (final file in files) {
-                            final (result, extension, nameWithoutExtension) =
-                                await readImportFile(file);
-                            var fileExtension = extension;
-
-                            if (fileExtension == 'bin') {
-                              // see https://github.com/LinwoodDev/Butterfly/issues/839
-                              fileExtension = '';
-                            }
-
-                            final importService = ImportService(
-                              context,
-                              storage: _remote,
-                              path: _locationController.text,
-                              useDefaultStorage: false,
-                            );
-                            final importResult = await importService.load(
-                              data: result,
-                              type: fileExtension,
-                              document:
-                                  templateFile?.createDocument(
-                                    name: nameWithoutExtension,
-                                  ) ??
-                                  DocumentDefaults.createDocument(
-                                    name: nameWithoutExtension,
-                                  ),
-                              preserveEncrypted: true,
-                            );
-                            if (importResult == null) {
-                              continue;
-                            }
-                            final noteFile = importResult.file;
-                            final note = noteFile == null
-                                ? await importResult.export()
-                                : null;
-
-                            var docName =
-                                note?.name ?? noteFile?.display()?.name;
-                            if (docName == null || docName.trim().isEmpty) {
-                              docName = nameWithoutExtension;
-                            }
-                            if (docName.trim().isEmpty) {
-                              docName = null;
-                            } else {
-                              docName = sanitizeExportFileName(docName);
-                            }
-
-                            final bytes = noteFile == null
-                                ? note!.exportAsStream()
-                                : Stream.value(noteFile.data);
-                            final newFile = await _documentSystem
-                                .createFileStreamWithName(
-                                  bytes,
-                                  directory: _locationController.text,
-                                  name: docName,
-                                  suffix: '.bfly',
-                                );
-
-                            if (files.length == 1 && context.mounted) {
-                              _onFileTap(newFile);
-                            }
-                          }
+                          if (mounted) await importSelectedFiles(files);
                         },
                         child: Text(AppLocalizations.of(context).import),
                       ),
@@ -943,7 +944,7 @@ class FilesViewState extends State<FilesView> {
                           child: const PhosphorIcon(PhosphorIconsLight.plus),
                         ),
                   ),
-                  DragTarget<String>(
+                  DragTarget<DocumentDrag>(
                     builder: (context, candidateData, rejectedData) =>
                         IconButton(
                           onPressed: _locationController.text.isEmpty
@@ -955,23 +956,16 @@ class FilesViewState extends State<FilesView> {
                           icon: const PhosphorIcon(PhosphorIconsLight.arrowUp),
                           tooltip: AppLocalizations.of(context).goUp,
                         ),
-                    onWillAcceptWithDetails: (data) => true,
+                    onWillAcceptWithDetails: (data) =>
+                        data.data.canDropInto(_remote, parent),
                     onAcceptWithDetails: (data) async {
-                      final source = await _documentSystem.getAsset(data.data);
-                      final destination =
-                          '$parent/${data.data.split('/').last}';
-                      await _documentSystem.moveAsset(data.data, destination);
-                      await _settingsCubit.moveAssetReferences(
-                        AssetLocation(
-                          path: data.data,
-                          remote: _documentSystem.storage?.identifier ?? '',
-                        ),
-                        AssetLocation(
-                          path: destination,
-                          remote: _documentSystem.storage?.identifier ?? '',
-                        ),
-                        directory: source is FileSystemDirectory<NoteFile>,
+                      await dropDocumentAsset(
+                        context,
+                        _documentSystem,
+                        data.data,
+                        parent,
                       );
+                      if (!mounted) return;
                       reloadFileSystem();
                     },
                   ),
@@ -1055,21 +1049,17 @@ class FilesViewState extends State<FilesView> {
                             ),
                             tooltip: AppLocalizations.of(context).move,
                             onPressed: () =>
-                                showDialog(
-                                  context: context,
-                                  builder: (context) =>
-                                      FileSystemAssetMoveDialog(
-                                        assets: _selectedFiles
-                                            .map(
-                                              (e) => AssetLocation(
-                                                path: e,
-                                                remote:
-                                                    _remote?.identifier ?? '',
-                                              ),
-                                            )
-                                            .toList(),
-                                        fileSystem: _documentSystem,
-                                      ),
+                                FileSystemAssetMoveDialog.show(
+                                  context,
+                                  assets: _selectedFiles
+                                      .map(
+                                        (e) => AssetLocation(
+                                          path: e,
+                                          remote: _remote?.identifier ?? '',
+                                        ),
+                                      )
+                                      .toList(),
+                                  fileSystem: _documentSystem,
                                 ).then((value) {
                                   if (value == null) return;
                                   reloadFileSystem();

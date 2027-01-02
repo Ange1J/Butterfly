@@ -45,10 +45,10 @@ packages:
     dependency: "direct main"
     description:
       name: archive
-      sha256: "57670d6054bd89d25a1ad52c56ffb8e126e2bef28302e0d36c9a1368a7e74cce"
+      sha256: "391f231752160a87b9952569cbc03a4001a7bd8782fa9429ea6c4bde077af9b9"
       url: "https://pub.dev"
     source: hosted
-    version: "4.8.0"
+    version: "4.8.3"
   args:
     dependency: "direct main"
     description:
@@ -160,7 +160,15 @@ packages:
       path: "../api"
       relative: true
     source: path
-    version: "2.6.6-rc.0"
+    version: "2.6.2-rc.2"
+  cacherine:
+    dependency: transitive
+    description:
+      name: cacherine
+      sha256: f207e932fd83c417480e2560a457304291b6903ed94c4d592526c18f9d27dd34
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.5.0"
   camera:
     dependency: "direct main"
     description:
@@ -181,10 +189,10 @@ packages:
     dependency: transitive
     description:
       name: camera_avfoundation
-      sha256: "971f7b4938ae761797dd667c078af92f1b6a1bb7760774c0cbcf9c9d4a14bdf1"
+      sha256: dd475917410d20d6042b2a9c25c8c90e2cfe83c5b3f5800a72bff93a4a59bf20
       url: "https://pub.dev"
     source: hosted
-    version: "0.11.1"
+    version: "0.11.1+1"
   camera_platform_interface:
     dependency: transitive
     description:
@@ -245,10 +253,10 @@ packages:
     dependency: transitive
     description:
       name: cnativeapi
-      sha256: "7b613385dc74dac10025854848317b8eff61b933e407d2f2dd9cad9e0a43e879"
+      sha256: "90bacc85253ff161313648910bb3f5ee06176fc60fe9809fe5eb0b43d7106bbe"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   code_assets:
     dependency: transitive
     description:
@@ -349,8 +357,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/dart_leap"
-      ref: cbdc0d80a84094f6e93c24e162bb061d7bc040b2
-      resolved-ref: cbdc0d80a84094f6e93c24e162bb061d7bc040b2
+      ref: "43c2daad300baa59d6da2fbbfc41094fe4be674a"
+      resolved-ref: "43c2daad300baa59d6da2fbbfc41094fe4be674a"
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "1.0.0"
@@ -514,7 +522,7 @@ packages:
     source: hosted
     version: "2.0.35"
   flutter_rust_bridge:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: flutter_rust_bridge
       sha256: ec69331e2335ab4d456c0a9fc700892c2c85b72b9c0cb39df3ecfe8833d5d5c8
@@ -632,6 +640,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"
+  glyph_path:
+    dependency: transitive
+    description:
+      name: glyph_path
+      sha256: "85000cc743734168e8c5895ab784b9e4ca5565382a73104d22f53765ddfa04f7"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.1"
   go_router:
     dependency: "direct main"
     description:
@@ -692,18 +708,18 @@ packages:
     dependency: "direct main"
     description:
       name: idb_shim
-      sha256: "9b6f2caa1509d540ae35ab1736a323349eb09fc6c782e15065c6718ed844ef29"
+      sha256: "27e5b4bbe15febb34db867e05a41326bbebc77c0e21e535e7e34144ebb17e6c8"
       url: "https://pub.dev"
     source: hosted
-    version: "2.11.7"
+    version: "2.11.8"
   image:
     dependency: "direct main"
     description:
       name: image
-      sha256: c67d4eaad33702d3f0a9fb4becd90bc770ef2b9ffd10410a73335d8ce00b0b05
+      sha256: c2ea4b4c72d9d54359278cc843848c9b622fb82d0e596043b7ab6018490d56e5
       url: "https://pub.dev"
     source: hosted
-    version: "4.14.0"
+    version: "4.15.1"
   integration_test:
     dependency: "direct dev"
     description: flutter
@@ -769,8 +785,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/keybinder"
-      ref: "20bc6a31fb0578e31fb9c80689c47175e8d7834c"
-      resolved-ref: "20bc6a31fb0578e31fb9c80689c47175e8d7834c"
+      ref: feef7682af6dad1f51ca467d247b084322204943
+      resolved-ref: feef7682af6dad1f51ca467d247b084322204943
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "0.0.1"
@@ -826,8 +842,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/lw_file_system"
-      ref: "543ebfbfd94e962068b832a15ac49819410956b2"
-      resolved-ref: "543ebfbfd94e962068b832a15ac49819410956b2"
+      ref: "69076a55bff02a6b375bac0ceb0edcc3af8bf5a9"
+      resolved-ref: "69076a55bff02a6b375bac0ceb0edcc3af8bf5a9"
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "1.0.0"
@@ -844,8 +860,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/lw_sysapi"
-      ref: "2d7125970fbb336802f47feac32fc6b16cfdb8bd"
-      resolved-ref: "2d7125970fbb336802f47feac32fc6b16cfdb8bd"
+      ref: "4fd900e5e017db32bd148281e4a9a491c3da6680"
+      resolved-ref: "4fd900e5e017db32bd148281e4a9a491c3da6680"
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "0.0.1"
@@ -877,8 +893,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/material_leap"
-      ref: fa99dec12b1ee483c45caf11820df097d4536411
-      resolved-ref: fa99dec12b1ee483c45caf11820df097d4536411
+      ref: bc8e4ada55e2c75ba4983b60a706206e480b8669
+      resolved-ref: bc8e4ada55e2c75ba4983b60a706206e480b8669
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "0.0.1"
@@ -942,18 +958,18 @@ packages:
     dependency: "direct main"
     description:
       name: nativeapi
-      sha256: "0b27c3f31b3e41ba4e2d5484df5e7c5fc53f5e4836698d2643a3e41edd851b04"
+      sha256: "8703d6038e2195dfe32c68a0479f68572c8dc387c8a3890ca7b569c0770ec2ed"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   nativeapi_flutter:
     dependency: transitive
     description:
       name: nativeapi_flutter
-      sha256: "6d2ffc61d0ccd02dd8f569954e1558ecd3287296baa39eb599fdb287e898fa34"
+      sha256: "7144f7e50ca3f887d90a0a7645e83cbe6581af7b5ab40b0e3e79663063f14ea8"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.3"
+    version: "0.6.4"
   nested:
     dependency: transitive
     description:
@@ -1033,8 +1049,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/onenote_parser"
-      ref: bdf8256e63255cef63dde3f2b9bcb8a552670225
-      resolved-ref: bdf8256e63255cef63dde3f2b9bcb8a552670225
+      ref: "53c94d52166ccf7793d284c908494374027959b1"
+      resolved-ref: "53c94d52166ccf7793d284c908494374027959b1"
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "0.0.1"
@@ -1130,34 +1146,34 @@ packages:
     dependency: transitive
     description:
       name: pdfium_dart
-      sha256: "1f9eeb39e3106d6fdf3de2b90dffde59865f020a405289030bde0442fa5c7210"
+      sha256: a25d18fcdca0afd2dc23b52d3f6e9901e0cca1aba0fac8d3a14f978f1ebad015
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.5"
+    version: "0.4.6"
   pdfium_flutter:
     dependency: transitive
     description:
       name: pdfium_flutter
-      sha256: "58a7a43d562c29a4f214a35f5c87b3dcb75ebb4b2ea689113a4dc367b08a1842"
+      sha256: "1b5ad0d773e06cf31ad2f87a2182d4c20b0af5e0b2816a906e43a98bc3b118a7"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.4"
+    version: "0.4.5"
   pdfrx:
     dependency: "direct main"
     description:
       name: pdfrx
-      sha256: "6c17cbd294b44ccf64642a8e6e4f98515c05cbceadf23c8aa41591d4e063ddbb"
+      sha256: b54c91ac01450bc96cc8d1cfb4beb374c6ef5b9886848ec4c7ff348e1582b7a8
       url: "https://pub.dev"
     source: hosted
-    version: "3.8.2"
+    version: "3.10.0"
   pdfrx_engine:
     dependency: transitive
     description:
       name: pdfrx_engine
-      sha256: f3947b108d430870efccf98198d609b698269d49c1e7b2b97c0d00e6cda9b7c7
+      sha256: ea16998c433af2a65b522ff604e0afbb86e3714bd6a96c2a22c5118e386f8618
       url: "https://pub.dev"
     source: hosted
-    version: "0.10.9"
+    version: "0.12.0"
   perfect_freehand:
     dependency: "direct main"
     description:
@@ -1170,10 +1186,10 @@ packages:
     dependency: transitive
     description:
       name: petitparser
-      sha256: e26319313eacfffd9bd6050936e8f737348774320a1413df686c5568abfa14f8
+      sha256: c57b021ad4ce3cb6a3bb9b8d7dbd204b4d4326456c06557255dc11d454ed2db5
       url: "https://pub.dev"
     source: hosted
-    version: "7.3.0"
+    version: "7.4.0"
   phosphor_flutter:
     dependency: "direct main"
     description:
@@ -1308,8 +1324,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/settings_leap"
-      ref: e1fb7dfc273b989e545b8690eca8faa71fc93f86
-      resolved-ref: e1fb7dfc273b989e545b8690eca8faa71fc93f86
+      ref: "0a78a8a3816c9f5bb99aaa1f65ddae8061b6e650"
+      resolved-ref: "0a78a8a3816c9f5bb99aaa1f65ddae8061b6e650"
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "0.1.0"
@@ -1466,8 +1482,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/svg_normalizer"
-      ref: "4af814c72f8fb9ff0ebf8c87afda9934b8f5df08"
-      resolved-ref: "4af814c72f8fb9ff0ebf8c87afda9934b8f5df08"
+      ref: "3eeb76062c5291c315383ed90c4f8ec8cde32939"
+      resolved-ref: "3eeb76062c5291c315383ed90c4f8ec8cde32939"
       url: "https://github.com/LinwoodDev/dart_pkgs.git"
     source: git
     version: "0.1.0"
@@ -1475,8 +1491,8 @@ packages:
     dependency: "direct main"
     description:
       path: api
-      ref: e532412a7388d2da30e33b2423e3904f30e1c4bc
-      resolved-ref: e532412a7388d2da30e33b2423e3904f30e1c4bc
+      ref: "3f526c387977ca90c63574a2a97b08a1ec78775c"
+      resolved-ref: "3f526c387977ca90c63574a2a97b08a1ec78775c"
       url: "https://github.com/LinwoodDev/Swamp.git"
     source: git
     version: "0.3.0"
@@ -1500,34 +1516,34 @@ packages:
     dependency: "direct main"
     description:
       name: talker
-      sha256: "0ada33acc2e8e6ef4c54c355232e63096a84c2e4b972c5bdbfdc18a0cd50c476"
+      sha256: b0a277387c505b50160afe3e73efe5ac0aa3b903d5312793fd8ac26c3f5a5b65
       url: "https://pub.dev"
     source: hosted
-    version: "5.4.1"
+    version: "5.4.4"
   talker_bloc_logger:
     dependency: "direct main"
     description:
       name: talker_bloc_logger
-      sha256: "5cf001502852f0c3ceeb27674ab0f802a956fc19edb1a62f405578b2b5d6e092"
+      sha256: a35ed6dcadd0d418b3894da6464a9fa9350455de00ff0ecc4d58371305bc0b09
       url: "https://pub.dev"
     source: hosted
-    version: "5.4.1"
+    version: "5.4.4"
   talker_flutter:
     dependency: "direct main"
     description:
       name: talker_flutter
-      sha256: "588be9a7412be3095aefd808ff4937bff137ddf5d6be4d52d535861622b9e90d"
+      sha256: "4d7277ce84f74f3712a49e6cdba10247899cc1ca2c70b5e4073262c17c09815f"
       url: "https://pub.dev"
     source: hosted
-    version: "5.4.1"
+    version: "5.4.4"
   talker_logger:
     dependency: transitive
     description:
       name: talker_logger
-      sha256: c81a5abb3cd58a3795bfb3ec0f9b365b4ed2320499af8ac2d2d2020cecd546ec
+      sha256: "0c0f081d54c92c00ace21039d5c9383abf79ae2dc9b3da0a14a72a052d3bec8d"
       url: "https://pub.dev"
     source: hosted
-    version: "5.4.1"
+    version: "5.4.4"
   term_glyph:
     dependency: transitive
     description:
@@ -1588,10 +1604,10 @@ packages:
     dependency: transitive
     description:
       name: url_launcher_android
-      sha256: b8073b1e5173d63afe1a18985a75896d72f759d3bc1817eb1ae8d26e8527cceb
+      sha256: "354293f20fde990bcab1781d316f25d9b288abe9d0f05eefc544cda9e9a383cc"
       url: "https://pub.dev"
     source: hosted
-    version: "6.3.35"
+    version: "6.3.36"
   url_launcher_ios:
     dependency: transitive
     description:

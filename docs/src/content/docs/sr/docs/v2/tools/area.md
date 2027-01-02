@@ -1,32 +1,36 @@
 ---
-title: Area tool
+title: Alat «Oblast»
 ---
 
-The area tool allows you to create, edit and remove areas.
+Alat Oblast omogućava pravljenje, uređivanje i uklanjanje oblasti.
 
-For an overview of how areas work, see [Areas](../../areas).
+Za pregled načina rada sa oblastima pogledajte [Oblasti](../../areas).
 
 ## Akcije
 
-|         Miš         |     Dodir    |       Action      |
-| :-----------------: | :----------: | :---------------: |
-| Left click and drag | Tap and drag | Create a new area |
-|     Middle click    |  Two fingers |    Move canvas    |
-|     Right click     |   Long tap   |     Edit area     |
+| Miš                                   | Dodir                                | Akcija                              |
+| :------------------------------------ | :----------------------------------- | :---------------------------------- |
+| Povucite od praznog mesta             | Povucite od praznog mesta            | Napravi novu oblast                 |
+| Započnite prevlačenje unutar oblasti  | Započnite prevlačenje unutar oblasti | Pomeri oblast zajedno sa sadržajem  |
+| Kliknite na oblast                    | Dodirnite oblast                     | Prikaži ručice za promenu veličine  |
+| Povucite ručicu                       | Povucite ručicu                      | Promeni veličinu oblasti            |
+| Držite srednji taster miša i povucite | Dva prsta                            | Pomeri platno                       |
+| Držite **Ctrl** i povucite            | Zadržite prst pa ga povucite         | Napravi oblast unutar druge oblasti |
+| Desni klik                            | Zadržite prst pa ga podignite        | Uredi oblast                        |
 
-## Configuration {#configuration}
+## Podešavanja {#configuration}
 
-|              Property |      Default     | Opis                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------: | :--------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|          Pitaj za ime |       false      | Whether a name prompt will appear before creation.                                                                                                                                                                                                                                                                                                                                               |
-|                 Color | Nije postavljeno | Optional color used to display the area.                                                                                                                                                                                                                                                                                                                                                         |
-|      Unapred podešeno |       none       | Size and aspect ratio presets in the area size controls.                                                                                                                                                                                                                                                                                                                                         |
-|                Širina |        `0`       | The fixed width for new areas. If set to `0`, this setting will be ignored.                                                                                                                                                                                                                                                                                                      |
-|                Visina |        `0`       | The fixed height for new areas. If set to `0`, this setting will be ignored.                                                                                                                                                                                                                                                                                                     |
-| Odnos širine i visine |        `0`       | The fixed aspect ratio for new areas. Select a preset from the segmented control or enter a custom value in the input field. An aspect ratio is defined as width / height, so values less than `1` will be taller than they are wide, and values greater than `1` will be wider than they are tall. If set to `0`, this setting will be ignored. |
+|                    Svojstvo |   Podrazumevano  | Opis                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------: | :--------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|              Pitaj za naziv |       false      | Da li se pre pravljenja prikazuje zahtev za unos naziva.                                                                                                                                                                                                                                                                                                                                                 |
+|                        Boja | Nije postavljeno | Opciona boja za prikaz oblasti.                                                                                                                                                                                                                                                                                                                                                                          |
+| Unapred definisane postavke |       nema       | Unapred definisane veličine i odnosi stranica u kontrolama veličine oblasti.                                                                                                                                                                                                                                                                                                                             |
+|                      Širina |        `0`       | Fiksna širina novih oblasti. Ako je vrednost `0`, ovo podešavanje se zanemaruje.                                                                                                                                                                                                                                                                                                         |
+|                      Visina |        `0`       | Fiksna visina novih oblasti. Ako je vrednost `0`, ovo podešavanje se zanemaruje.                                                                                                                                                                                                                                                                                                         |
+|       Odnos širine i visine |        `0`       | Fiksni odnos stranica novih oblasti. Izaberite postavku na segmentiranoj kontroli ili unesite željenu vrednost u polje za unos. Odnos stranica je širina podeljena visinom. Za vrednosti manje od `1` visina je veća od širine, a za vrednosti veće od `1` širina je veća od visine. Ako je vrednost `0`, ovo podešavanje se zanemaruje. |
 
-There are three aspect ratio presets:
+Postoje tri unapred definisana odnosa stranica:
 
-- Square (1:1)
-- Page portrait (1/sqrt(2)) - This is the default aspect ratio of an A4 page in portrait mode.
-- Page landscape (sqrt(2)) - This is the default aspect ratio of an A4 page in landscape mode.
+- Kvadrat (1:1)
+- Uspravna stranica (1/sqrt(2)) – podrazumevani odnos stranica uspravnog papira A4.
+- Položena stranica (sqrt(2)) – podrazumevani odnos stranica položenog papira A4.

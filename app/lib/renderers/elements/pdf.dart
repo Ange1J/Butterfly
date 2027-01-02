@@ -1,7 +1,9 @@
 part of '../renderer.dart';
 
 class PdfRenderer extends Renderer<PdfElement> {
+  static const _maxDimension = 2048.0;
   final AsyncResource<({ui.Image image, double? scale})> _image;
+  bool _loadFailed = false;
   ui.Image? get image => _image.value?.image;
   double? get renderedScale => _image.value?.scale;
   bool get ownsImage => _image.ownsValue;
@@ -18,43 +20,13 @@ class PdfRenderer extends Renderer<PdfElement> {
          ownsValue: ownsImage,
        );
 
-  Offset get _signedSize {
-    final constraints = element.constraints;
-    var width = element.width;
-    var height = element.height;
-    if (constraints is ScaledElementConstraints) {
-      width *= constraints.scaleX == 0 ? 1 : constraints.scaleX;
-      height *= constraints.scaleY == 0 ? 1 : constraints.scaleY;
-    } else if (constraints is FixedElementConstraints) {
-      width = constraints.width == 0 ? width : constraints.width;
-      height = constraints.height == 0 ? height : constraints.height;
-    } else if (constraints is DynamicElementConstraints) {
-      width = constraints.width;
-      height = constraints.height;
-      final ratio = constraints.aspectRatio;
-      if (ratio != 0) {
-        if (width == 0) width = height * ratio;
-        if (height == 0) height = width / ratio;
-      }
-      if (constraints.includeArea) {
-        final areaRect = area?.rect;
-        if (areaRect == null) {
-          width = element.width;
-          height = element.height;
-        } else {
-          final right = element.position.x + element.width;
-          final areaWidth = min(areaRect.right, right) - element.position.x;
-          width = areaWidth == 0 ? element.width : areaWidth;
-          final bottom = element.position.y + element.height;
-          final areaHeight = min(areaRect.bottom, bottom) - element.position.y;
-          height = areaHeight == 0 ? element.height : areaHeight;
-        }
-      }
-      if (width == 0) width = element.width;
-      if (height == 0) height = element.height;
-    }
-    return Offset(width, height);
-  }
+  Offset get _signedSize => element.constraints
+      .signedSize(
+        element.width,
+        element.height,
+        available: area == null ? null : area!.second - element.position,
+      )
+      .toOffset();
 
   @override
   bool onAssetUpdate(
@@ -84,48 +56,125 @@ class PdfRenderer extends Renderer<PdfElement> {
     final image = this.image;
 
     if (image == null) {
-      // Render placeholder
-      final paint = Paint()
-        ..color = element.background.a > 0
-            ? element.background.toColor()
-            : Colors.grey
-        ..style = PaintingStyle.fill;
-      canvas.drawRect(rect, paint);
+      // Match PDFium's paper while the first raster is loading. A gray
+      // placeholder would flash across the canvas on every page switch.
+      final paper = element.invert ? Colors.black : Colors.white;
+      final placeholder = _loadFailed ? Colors.grey : paper;
+      final color = element.background.a > 0
+          ? element.background.toColor()
+          : placeholder;
+      canvas.drawRect(rect, Paint()..color = color);
     } else {
-      final paint = Paint()
-        ..filterQuality = FilterQuality.high
-        ..isAntiAlias = true;
-      final signedSize = _signedSize;
-      canvas.save();
-      canvas.translate(element.position.x, element.position.y);
-      canvas.scale(signedSize.dx < 0 ? -1 : 1, signedSize.dy < 0 ? -1 : 1);
-      canvas.drawImageRect(
-        image,
-        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-        Rect.fromLTWH(0, 0, signedSize.dx.abs(), signedSize.dy.abs()),
-        paint,
-      );
-      canvas.restore();
+      _drawImage(canvas, image);
     }
   }
 
+  void _drawImage(Canvas canvas, ui.Image image) {
+    final paint = Paint()
+      ..filterQuality = FilterQuality.high
+      ..isAntiAlias = true;
+    final signedSize = _signedSize;
+    canvas.save();
+    canvas.translate(element.position.x, element.position.y);
+    canvas.scale(signedSize.dx < 0 ? -1 : 1, signedSize.dy < 0 ? -1 : 1);
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      Rect.fromLTWH(0, 0, signedSize.dx.abs(), signedSize.dy.abs()),
+      paint,
+    );
+    canvas.restore();
+  }
+
   @override
-  void buildSvg(
+  Future<void> buildSvg(
     XmlDocument xml,
     NoteData document,
     DocumentPage page,
     Rect viewportRect,
-  ) {
-    final bounds = rect;
-    if (!bounds.overlaps(viewportRect)) return;
-    final signedSize = _signedSize;
-    addSvgImage(
-      xml,
-      bounds,
-      element.getUriData(document, 'image/png').toString(),
-      flipX: signedSize.dx < 0,
-      flipY: signedSize.dy < 0,
-    );
+    SvgRenderContext export,
+  ) async {
+    final bounds = rect.intersect(viewportRect);
+    if (bounds.isEmpty) return;
+    // Never embed the source PDF. It can contain other pages and metadata.
+    final image = await _renderSvgCrop(document, export, bounds);
+    try {
+      final png = await encodePng(image);
+      if (png == null) {
+        throw StateError('Could not encode PDF page for SVG export.');
+      }
+      addSvgImage(
+        xml,
+        bounds,
+        Uri.dataFromBytes(
+          png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
+          mimeType: 'image/png',
+        ).toString(),
+        // The raster includes mirroring. Map fractional bounds exactly.
+        flipX: false,
+        flipY: false,
+      );
+    } finally {
+      image.dispose();
+    }
+  }
+
+  Future<ui.Image> _renderSvgCrop(
+    NoteData document,
+    SvgRenderContext export,
+    Rect bounds,
+  ) async {
+    // An offscreen page can have no cached raster. Use a private renderer so
+    // disposing a live layer during export cannot invalidate the raster.
+    final copy = PdfRenderer(element)..area = area;
+    try {
+      await copy._renderImage(
+        export.assets,
+        document,
+        max(1.0, export.transform.size),
+      );
+      final raster = copy.image;
+      if (raster == null) {
+        throw StateError(
+          'Could not render PDF page ${element.page + 1} for SVG export.',
+        );
+      }
+      final scale = min(
+        export.transform.size,
+        _maxDimension / bounds.longestSide,
+      );
+      final width = (bounds.width * scale).ceil();
+      final height = (bounds.height * scale).ceil();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)
+        ..scale(width / bounds.width, height / bounds.height)
+        ..translate(-bounds.left, -bounds.top);
+      // A rotated crop has corners outside the visible region. Remove their
+      // pixels before encoding, since an SVG clip alone leaves them readable.
+      if (rotation != 0 || shear != 0 || export.transform.rotation != 0) {
+        final corners = (Offset.zero & export.size)
+            .toPolygon()
+            .map(
+              (corner) => _inverseTransformPoint(
+                export.transform.localToGlobal(corner),
+                rect.center,
+                rotation * pi / 180,
+                shear,
+              ),
+            )
+            .toList();
+        canvas.clipPath(Path()..addPolygon(corners, true));
+      }
+      copy._drawImage(canvas, raster);
+      final picture = recorder.endRecording();
+      try {
+        return await picture.toImage(width, height);
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      copy.dispose();
+    }
   }
 
   @override
@@ -179,25 +228,35 @@ class PdfRenderer extends Renderer<PdfElement> {
 
     await _image.load(
       (task) async {
+        _loadFailed = false;
         final data = await assetService.getPdfDocument(
           element.source,
           document,
         );
-        if (data == null || task.isCanceled) return null;
+        if (task.isCanceled) return null;
+        if (data == null) {
+          _loadFailed = true;
+          return null;
+        }
 
         var renderScale = scale;
-        const double maxDimension = 2048.0;
         final renderRect = rect;
-        if (renderRect.width * renderScale > maxDimension) {
-          renderScale = maxDimension / renderRect.width;
+        if (renderRect.isEmpty ||
+            !renderRect.isFinite ||
+            scale <= 0 ||
+            !scale.isFinite) {
+          return null;
         }
-        if (renderRect.height * renderScale > maxDimension) {
-          renderScale = maxDimension / renderRect.height;
+        if (renderRect.width * renderScale > _maxDimension) {
+          renderScale = _maxDimension / renderRect.width;
+        }
+        if (renderRect.height * renderScale > _maxDimension) {
+          renderScale = _maxDimension / renderRect.height;
         }
 
-        final width = (renderRect.width * renderScale).toInt();
-        final height = (renderRect.height * renderScale).toInt();
-        if (width <= 0 || height <= 0) return null;
+        // A narrow page can be smaller than one pixel after downscaling.
+        final width = max(1, (renderRect.width * renderScale).toInt());
+        final height = max(1, (renderRect.height * renderScale).toInt());
 
         final raster = await data.pages
             .elementAtOrNull(element.page)
@@ -209,13 +268,23 @@ class PdfRenderer extends Renderer<PdfElement> {
               fullWidth: width.toDouble(),
               fullHeight: height.toDouble(),
             );
-        if (raster == null) return null;
+        if (raster == null) {
+          if (!task.isCanceled) _loadFailed = true;
+          return null;
+        }
         late ui.Image uiImage;
         img.Image? imageToInvert;
         try {
           if (task.isCanceled) return null;
           if (element.invert) {
             imageToInvert = raster.createImageNF();
+          } else if (kIsWeb) {
+            uiImage = await decodeRasterPixels(
+              raster.pixels,
+              raster.width,
+              raster.height,
+              ui.PixelFormat.bgra8888,
+            );
           } else {
             uiImage = await raster.createImage();
           }
@@ -233,6 +302,7 @@ class PdfRenderer extends Renderer<PdfElement> {
         return (image: uiImage, scale: scale);
       },
       onError: (error, stackTrace) {
+        _loadFailed = true;
         talker.error(
           'Failed to render PDF element ${element.source}',
           error,

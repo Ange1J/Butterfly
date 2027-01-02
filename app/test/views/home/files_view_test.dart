@@ -6,11 +6,14 @@ import 'package:butterfly/api/file_system.dart';
 import 'package:butterfly/cubits/settings.dart';
 import 'package:butterfly/dialogs/file_system/create_note.dart';
 import 'package:butterfly/models/defaults.dart';
+import 'package:butterfly/services/document_state.dart';
+import 'package:butterfly/src/generated/i18n/app_localizations.dart';
 import 'package:butterfly/views/files/entity.dart';
 import 'package:butterfly/views/files/view.dart';
 import 'package:butterfly_api/butterfly_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lw_file_system/lw_file_system.dart';
+import 'package:lw_sysapi/lw_sysapi.dart' show SelectedFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:material_leap/material_leap.dart';
 import 'package:mocktail/mocktail.dart';
@@ -25,9 +28,8 @@ class _TrackingDocumentSystem extends TypedDirectoryFileSystem<NoteFile> {
   Completer<void>? beforeNextFetch;
   Completer<void>? afterNextSnapshot;
 
-  _TrackingDocumentSystem()
+  _TrackingDocumentSystem(MockFileSystem super.fileSystem)
     : super.raw(
-        MockFileSystem(),
         onEncode: encodeNoteFile,
         onDecode: decodeNoteFile,
         config: const MockFileSystemConfig(),
@@ -77,7 +79,8 @@ class _TrackingDocumentSystem extends TypedDirectoryFileSystem<NoteFile> {
 class _MockTemplateSystem extends Mock implements TemplateFileSystem {}
 
 class _TrackingFileSystem extends MockButterflyFileSystem {
-  final documents = _TrackingDocumentSystem();
+  final storage = FailingNameCheckFileSystem();
+  late final documents = _TrackingDocumentSystem(storage);
   TemplateFileSystem? templates;
 
   @override
@@ -189,6 +192,77 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  void mockEmptyTemplates() {
+    final templates = _MockTemplateSystem();
+    fileSystem.templates = templates;
+    when(() => templates.initialize()).thenAnswer((_) async {});
+    when(() => templates.getFiles()).thenAnswer((_) async => []);
+    when(() => templates.getDefaultFile(any())).thenAnswer((_) async => null);
+  }
+
+  testWidgets('cancelling a template import does not create a note', (
+    tester,
+  ) async {
+    mockEmptyTemplates();
+    await pumpFiles(tester);
+    final draft = await DocumentDefaults.createTemplate(name: 'Draft');
+    final importing = viewKey.currentState!.importSelectedFiles([
+      SelectedFile(name: 'Draft.bfly', read: () async => draft.exportAsBytes()),
+    ]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    await importing;
+    expect(await fileSystem.documents.getAsset('/notes/Draft.bfly'), isNull);
+    expect(item('Draft'), findsNothing);
+  });
+
+  for (final zip in [false, true]) {
+    testWidgets(
+      'refreshes once after importing ${zip ? 'a ZIP' : 'multiple files'}',
+      (tester) async {
+        mockEmptyTemplates();
+        await pumpFiles(tester);
+        final archive = Archive();
+        final files = <SelectedFile>[];
+        for (final name in ['Gamma', 'Delta']) {
+          final bytes = DocumentDefaults.createDocument(name: name)
+              .exportAsBytes();
+          final path = '$name.bfly';
+          archive.addFile(ArchiveFile.bytes(path, bytes));
+          files.add(SelectedFile(name: path, read: () async => bytes));
+        }
+        final importing = viewKey.currentState!.importSelectedFiles(
+          zip
+              ? [
+                  SelectedFile(
+                    name: 'notes.zip',
+                    read: () async =>
+                        ZipEncoder(password: 'secret').encodeBytes(archive),
+                  ),
+                ]
+              : files,
+        );
+        if (zip) {
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.descendant(
+              of: find.byType(NameDialog),
+              matching: find.byType(EditableText),
+            ),
+            'secret',
+          );
+          await tester.tap(find.text('Open'));
+        }
+        await tester.pumpAndSettle();
+        await importing;
+        expect(fileSystem.documents.directoryFetches, 2);
+        expect(item('Gamma'), findsOneWidget);
+        expect(item('Delta'), findsOneWidget);
+      },
+    );
+  }
+
   for (final grid in [false, true]) {
     testWidgets(
       '${grid ? 'grid' : 'list'} shows the full names of folders with dots',
@@ -244,6 +318,35 @@ void main() {
       },
     );
   }
+
+  testWidgets('grid actions have an opaque backing over thumbnails', (
+    tester,
+  ) async {
+    final note = NoteData(Archive())
+        .setMetadata(DocumentDefaults.createMetadata(name: 'Alpha'))
+        .setThumbnail(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+          ),
+        );
+    await fileSystem.documents.updateFile('/notes/Alpha.bfly', note.toFile());
+    await pumpFilesPage(tester, sortBy: SortBy.name, grid: true);
+    final actions = find.descendant(
+      of: item('Alpha'),
+      matching: find.byTooltip('Actions'),
+    );
+    expect(actions, findsOneWidget);
+    final backdrop = find.ancestor(
+      of: actions,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Material &&
+            widget.shape is CircleBorder &&
+            widget.color?.a == 1,
+      ),
+    );
+    expect(backdrop, findsOneWidget);
+  });
 
   testWidgets('list keeps tap targets in place while note details load', (
     tester,
@@ -449,6 +552,76 @@ void main() {
     expect(fileSystem.documents.directoryFetches, 1);
     expect(asset('Other'), findsOneWidget);
     expect(renameText(tester, 'Beta'), 'Unsubmitted edit');
+  });
+
+  testWidgets('a failed folder rename keeps the edit available for retry', (
+    tester,
+  ) async {
+    await createTestNote(fileSystem.documents, '/notes/Folder/Child.bfly');
+    await pumpFiles(tester);
+    final folder = asset('Folder');
+    await startFileRename(tester, folder);
+    final field = find.descendant(of: folder, matching: find.byType(TextField));
+    await tester.enterText(field, 'Renamed');
+    fileSystem.storage.rejectNames = true;
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final strings = AppLocalizations.of(viewKey.currentContext!);
+    expect(find.text(strings.assetRenameFailed), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'Renamed');
+    fileSystem.storage.rejectNames = false;
+    await tester.tap(
+      find.descendant(of: folder, matching: find.byTooltip('Save')),
+    );
+    await tester.pumpAndSettle();
+    expect(asset('Renamed'), findsOneWidget);
+  });
+
+  Future<void> createDraft(WidgetTester tester) async {
+    await fileSystem.buildTemplateSystem().createFile(
+      'template',
+      await DocumentDefaults.createTemplate(name: 'Test template'),
+    );
+    await pumpFiles(tester);
+    await tester.tap(find.byTooltip('Create'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New note'));
+    await tester.pumpAndSettle();
+    final field = find.descendant(
+      of: find.byType(CreateNoteDialog),
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(field, 'Draft');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('new note reports a failed destination check', (tester) async {
+    fileSystem.storage.rejectNames = true;
+    await createDraft(tester);
+    final strings = AppLocalizations.of(viewKey.currentContext!);
+    expect(find.text(strings.noteCreationFailed), findsOneWidget);
+    expect(item('Draft'), findsNothing);
+  });
+
+  testWidgets('new remote notes enable automatic thumbnails on reopen', (
+    tester,
+  ) async {
+    const remote = DavRemoteStorage(username: 'user', url: 'https://dav.test');
+    when(() => settings.getRemote()).thenReturn(remote);
+    await createDraft(tester);
+    expect(item('Draft'), findsOneWidget);
+    final states = DocumentStateService(
+      fileSystem.buildDocumentStateSystem(remote),
+    );
+    final location = AssetLocation(
+      remote: remote.identifier,
+      path: '/notes/Draft.bfly',
+    );
+    final state = await states.load(
+      pathKey: documentStatePathKey(location, remoteStorage: true),
+    );
+    expect(state?.autoThumbnail, isTrue);
   });
 
   for (final isTextBased in [false, true]) {

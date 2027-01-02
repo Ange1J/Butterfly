@@ -1,12 +1,24 @@
 part of '../view.dart';
 
 class _ViewportInputCoordinator {
-  _ViewportInputCoordinator(this._settleSlide, this._context) {
+  _ViewportInputCoordinator(
+    this._settleSlide,
+    this._context,
+    TickerProvider vsync,
+  ) {
+    _wheelTicker = vsync.createTicker(_tickWheel);
     HardwareKeyboard.instance.addHandler(_handleKey);
   }
 
   final void Function(TransformCubit transformCubit) _settleSlide;
   final BuildContext _context;
+  late final Ticker _wheelTicker;
+  Offset _wheelRemaining = Offset.zero;
+  Duration _wheelEnd = Duration.zero;
+  Duration _wheelTime = Duration.zero;
+  _PointerInputContext? _wheelInput;
+  Offset? _wheelCursor;
+  CameraTransform? _wheelCamera;
   final Map<int, PointerDeviceKind> _activePointers = {};
   DocumentSaveCubit? _inputSaveCubit;
   // A pointer remains unsettled until its queued up or cancel handler finishes.
@@ -19,6 +31,7 @@ class _ViewportInputCoordinator {
   int _inputGeneration = 0;
 
   double _gestureScale = 1;
+  bool _gestureScaled = false;
   double _gestureRotation = 0;
   double? _pendingTouchRotation = 0;
   bool _isTouchScaleGesture = false;
@@ -43,6 +56,7 @@ class _ViewportInputCoordinator {
   bool get _isHandlerGesture => _handlerHandlesScaleGesture ?? true;
 
   void reset() {
+    _stopWheel();
     _inputGeneration++;
     _inputLock = .new();
     _shortcutManager.reset();
@@ -61,6 +75,7 @@ class _ViewportInputCoordinator {
 
   void dispose() {
     reset();
+    _wheelTicker.dispose();
     HardwareKeyboard.instance.removeHandler(_handleKey);
     _shortcutManager.dispose();
   }
@@ -88,6 +103,7 @@ class _ViewportInputCoordinator {
   }
 
   Future<void> beginTrackpadGesture() => _withInputLock(() {
+    _stopWheel();
     _handlerHandlesScaleGesture = false;
   });
 
@@ -143,6 +159,18 @@ class _ViewportInputCoordinator {
           )) {
         return false;
       }
+      if (event.kind == .stylus || event.kind == .invertedStylus) {
+        // Release touch shortcuts and recognizers before the pen joins the
+        // gesture arena. cancelPointer would defer this until after pen down.
+        for (final entry in _activePointers.entries.toList()) {
+          if (entry.value == .touch) {
+            GestureBinding.instance.handlePointerEvent(
+              PointerCancelEvent(pointer: entry.key, kind: .touch),
+            );
+          }
+        }
+      }
+      _stopWheel();
       _activePointers[pointer] = event.kind;
       if (_unsettledPointers++ == 0) {
         final saveCubit = _inputSaveCubit = input.cubit.saveCubit;
@@ -439,6 +467,7 @@ class _ViewportInputCoordinator {
   void _rebaseScaleGesture(ScaleUpdateDetails details) {
     _gesturePointerCount = details.pointerCount;
     _gestureScale = details.scale;
+    _gestureScaled = false;
     _gestureRotation = details.rotation;
     _pendingTouchRotation = 0;
   }
@@ -499,6 +528,7 @@ class _ViewportInputCoordinator {
     }
 
     _gestureScale = 1;
+    _gestureScaled = false;
     _gestureRotation = 0;
     _pendingTouchRotation = 0;
     _isTouchScaleGesture = details.kind == .touch;
@@ -578,6 +608,7 @@ class _ViewportInputCoordinator {
     }
 
     final scaleDelta = details.scale / _gestureScale;
+    if (scaleDelta != 1) _gestureScaled = true;
     cubit.transformCubit.zoomConstrained(
       (scaleDelta - 1) * settings.zoomGestureSensitivity + 1,
       cursor: details.localFocalPoint,
@@ -617,7 +648,12 @@ class _ViewportInputCoordinator {
               details.velocity.pixelsPerSecond,
             ) *
             sensitivity,
-        details.scaleVelocity * settings.zoomGestureSensitivity,
+        // Flutter can report a tiny scale velocity even for a pure pan.
+        _gestureScaled && _gestureScale > 0
+            ? details.scaleVelocity /
+                  _gestureScale *
+                  settings.zoomGestureSensitivity
+            : 0,
         runtime: cubit,
         currentArea: input.state.currentArea,
       );
@@ -631,42 +667,93 @@ class _ViewportInputCoordinator {
     PointerSignalEvent event,
     _PointerInputContext input,
   ) {
+    if (event is PointerScrollInertiaCancelEvent) _stopWheel();
     if (input.state is! DocumentLoadSuccess || event is! PointerScrollEvent) {
       return;
     }
 
     final settings = input.context.read<SettingsCubit>().state;
-    final sensitivity = settings.scrollPanSensitivity;
-    final cubit = input.cubit;
-    final scrollDelta = event.scrollDelta * sensitivity;
+    final camera = input.cubit.transformCubit;
+    _settleSlide(camera);
     final keyboard = HardwareKeyboard.instance;
+    final zoom = keyboard.isControlPressed && !keyboard.isShiftPressed;
+    final cursor = zoom ? event.localPosition : null;
+    final delta = keyboard.isShiftPressed
+        ? Offset(event.scrollDelta.dy, event.scrollDelta.dx)
+        : event.scrollDelta;
+    if (!settings.hasFlag('smoothNavigation') ||
+        event.kind != .mouse ||
+        MediaQuery.disableAnimationsOf(input.context)) {
+      _stopWheel();
+      _applyWheel(input, delta, cursor);
+      return;
+    }
 
-    if (!keyboard.isShiftPressed && keyboard.isControlPressed) {
-      cubit.transformCubit.zoomConstrained(
-        -(event.scrollDelta.dx + event.scrollDelta.dy / 2) *
-                settings.zoomGestureSensitivity /
-                100 +
-            1,
-        cursor: event.localPosition,
+    if (zoom != (_wheelCursor != null) || _wheelCamera != camera.state) {
+      _stopWheel();
+    }
+    _wheelInput = input;
+    _wheelCursor = cursor;
+    _wheelCamera = camera.state;
+    _wheelRemaining += delta;
+    _wheelEnd = _wheelTime + const Duration(milliseconds: 160);
+    if (!_wheelTicker.isActive) _wheelTicker.start();
+  }
+
+  void _stopWheel() {
+    _wheelTicker.stop();
+    _wheelRemaining = Offset.zero;
+    _wheelTime = Duration.zero;
+    _wheelInput = null;
+    _wheelCamera = null;
+    _wheelCursor = null;
+  }
+
+  void _tickWheel(Duration elapsed) {
+    final input = _wheelInput!;
+    final camera = input.cubit.transformCubit;
+    if (!input.context.mounted ||
+        camera.isClosed ||
+        camera.state != _wheelCamera) {
+      _stopWheel();
+      return;
+    }
+    // Ease the remaining distance without restarting the ticker on each notch.
+    final fraction =
+        (elapsed - _wheelTime).inMicroseconds /
+        (_wheelEnd - _wheelTime).inMicroseconds;
+    final delta =
+        _wheelRemaining * Curves.decelerate.transform(min(1, fraction));
+    _wheelRemaining -= delta;
+    _wheelTime = elapsed;
+    if (delta != Offset.zero) _applyWheel(input, delta, _wheelCursor);
+    _wheelCamera = camera.state;
+    if (elapsed >= _wheelEnd) _stopWheel();
+  }
+
+  void _applyWheel(_PointerInputContext input, Offset delta, Offset? cursor) {
+    final cubit = input.cubit;
+    final settings = cubit.settingsCubit.state;
+    final camera = cubit.transformCubit;
+    if (cursor != null) {
+      final amount =
+          -(delta.dx + delta.dy / 2) * settings.zoomGestureSensitivity / 100;
+      camera.zoomConstrained(
+        camera.infiniteZoom || settings.hasFlag('smoothNavigation')
+            ? exp(amount)
+            : 1 + amount,
+        cursor: cursor,
         runtime: cubit,
       );
     } else {
-      final panDelta = keyboard.isShiftPressed
-          ? Offset(scrollDelta.dy, scrollDelta.dx)
-          : scrollDelta;
-      cubit.transformCubit.moveConstrained(
-        cubit.transformCubit.state.localToGlobalDelta(panDelta),
+      camera.moveConstrained(
+        camera.state.localToGlobalDelta(delta * settings.scrollPanSensitivity),
         runtime: cubit,
         bloc: input.bloc,
         currentArea: input.state.currentArea,
       );
-      cubit.transformCubit.zoomConstrained(
-        event.size * settings.zoomGestureSensitivity / -100 + 1,
-        cursor: event.localPosition,
-        runtime: cubit,
-      );
     }
-    _delayBakeUnlessSmooth(settings, input.delayBake);
+    input.delayBake();
   }
 
   Future<void> _changeTemporaryTool(

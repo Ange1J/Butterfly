@@ -8,8 +8,7 @@ title: "Build your own"
 4. Use the flutter tool to compile the application
    * `flutter build apk`
    * `flutter build appbundle`
-   * `flutter build web --wasm --no-deprecated-js-interop --release --no-web-resources-cdn`, then
-     `dart pub get -C ../tools` and `dart run ../tools/build_web_service_worker.dart` to enable offline loading
+   * [Build for web with OneNote and offline support](/downloads/selfhosting#simple-server)
    * `flutter build linux`
    * `flutter build windows`
    * `flutter build ios --release --no-codesign`\
@@ -58,7 +57,7 @@ default to the host architecture. Linux also accepts an explicit matching target
 such as `--target-platform linux-arm64` on an ARM64 host. Windows uses the host
 architecture selected by Flutter. macOS prepares both Intel and Apple Silicon
 libraries, and iOS builds for ARM64 devices without code signing. The web build
-also prepares Rust nightly with `rust-src` for the OneNote Wasm compilation.
+uses the parser's pinned Rust toolchain with the `wasm32-unknown-unknown` target.
 
 Dependencies are stored in `.offline-build/<platform>`, including a private Pub
 cache, Cargo cache, PDFium archives where used, and Android's Gradle cache.
