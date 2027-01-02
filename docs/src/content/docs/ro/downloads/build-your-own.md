@@ -29,7 +29,7 @@ singură comandă Dart. Instalează versiunea Flutter indicată în `app/pubspec
 | `windows`    | Windows                       | Uneltele Visual Studio pentru compilarea aplicațiilor desktop Flutter                             | `windows/<arch>/<flavor>/runner/Release/`                                                                |
 | `macos`      | macOS                         | Xcode și uneltele proiectului pentru gestionarea dependențelor Apple                              | `macos/Build/Products/Release/butterfly.app`                                                             |
 | `ios`        | macOS                         | Xcode și uneltele proiectului pentru gestionarea dependențelor Apple                              | `ios/iphoneos/Runner.app` (nesemnat)                                                  |
-| `web`        | Linux, Windows sau macOS      | `wasm-pack` 0.15.0 în PATH                                        | `web/`, inclusiv biblioteca Wasm pentru OneNote și componenta service worker pentru funcționarea offline |
+| `web`        | Linux, Windows sau macOS      | `wasm-pack` în PATH                                        | `web/`, inclusiv biblioteca Wasm pentru OneNote și componenta service worker pentru funcționarea offline |
 
 Rulează comenzile din rădăcina depozitului, alegând aceeași platformă pentru ambele
 etape. Dacă omiți `--platform`, se folosește implicit sistemul de operare gazdă:

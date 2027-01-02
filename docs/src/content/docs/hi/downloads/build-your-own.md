@@ -29,7 +29,7 @@ title: "खुद बिल्ड करें"
 | `windows`    | Windows                 | Visual Studio के Flutter डेस्कटॉप बिल्ड टूल                                 | `windows/<arch>/<flavor>/runner/Release/`                               |
 | `macos`      | macOS                   | Xcode और प्रोजेक्ट की Apple निर्भरताओं के टूल                               | `macos/Build/Products/Release/butterfly.app`                            |
 | `ios`        | macOS                   | Xcode और प्रोजेक्ट की Apple निर्भरताओं के टूल                               | `ios/iphoneos/Runner.app` (बिना हस्ताक्षर)           |
-| `web`        | Linux, Windows या macOS | PATH में `wasm-pack` 0.15.0                 | `web/`, जिसमें OneNote Wasm लाइब्रेरी और ऑफ़लाइन सर्विस वर्कर शामिल हैं |
+| `web`        | Linux, Windows या macOS | PATH में `wasm-pack`                 | `web/`, जिसमें OneNote Wasm लाइब्रेरी और ऑफ़लाइन सर्विस वर्कर शामिल हैं |
 
 रिपॉज़िटरी की रूट डायरेक्टरी से ये कमांड चलाएँ। दोनों चरणों में एक ही
 प्लेटफ़ॉर्म चुनें। `--platform` न देने पर डिफ़ॉल्ट रूप से होस्ट का ऑपरेटिंग सिस्टम चुना जाता है:

@@ -26,7 +26,7 @@ Pakkeværktøjet deler arbejdet op i to trin. Først klargøres afhængighederne
 | `windows`    | Windows                    | Visual Studios værktøjer til at bygge Flutter-apps til computere                             | `windows/<arch>/<flavor>/runner/Release/`                                          |
 | `macos`      | macOS                      | Xcode og projektets værktøjer til Apple-afhængigheder                                        | `macos/Build/Products/Release/butterfly.app`                                       |
 | `ios`        | macOS                      | Xcode og projektets værktøjer til Apple-afhængigheder                                        | `ios/iphoneos/Runner.app` (usigneret)                           |
-| `web`        | Linux, Windows eller macOS | `wasm-pack` 0.15.0 i PATH                                    | `web/` inklusive OneNote-biblioteket til Wasm og en service worker til offlinebrug |
+| `web`        | Linux, Windows eller macOS | `wasm-pack` i PATH                                    | `web/` inklusive OneNote-biblioteket til Wasm og en service worker til offlinebrug |
 
 Kør kommandoerne fra roden af kodelageret, og vælg samme platform i begge trin. Hvis du udelader `--platform`, bruges værtens operativsystem.
 

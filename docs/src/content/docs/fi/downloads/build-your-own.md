@@ -26,7 +26,7 @@ Paketointityökalu erottaa verkossa tehtävän riippuvuuksien valmistelun ja pai
 | `windows`    | Windows                  | Visual Studion työkalut Flutter-työpöytäsovellusten kääntämiseen                      | `windows/<arch>/<flavor>/runner/Release/`                                            |
 | `macos`      | macOS                    | Xcode ja projektin riippuvuustyökalut Applen alustoille                               | `macos/Build/Products/Release/butterfly.app`                                         |
 | `ios`        | macOS                    | Xcode ja projektin riippuvuustyökalut Applen alustoille                               | `ios/iphoneos/Runner.app` (allekirjoittamaton)                    |
-| `web`        | Linux, Windows tai macOS | `wasm-pack` 0.15.0 PATH-hakupolussa                   | `web/`, mukana OneNoten Wasm-kirjasto ja offline-käytön mahdollistava service worker |
+| `web`        | Linux, Windows tai macOS | `wasm-pack` PATH-hakupolussa                   | `web/`, mukana OneNoten Wasm-kirjasto ja offline-käytön mahdollistava service worker |
 
 Suorita nämä komennot koodivaraston juuresta. Valitse sama alusta molemmissa vaiheissa. Jos jätät valitsimen `--platform` pois, käytetään isäntäkoneen käyttöjärjestelmää.
 

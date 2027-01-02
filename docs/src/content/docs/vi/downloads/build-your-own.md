@@ -26,7 +26,7 @@ Công cụ hỗ trợ đóng gói tách bước chuẩn bị các thành phần 
 | `windows`    | Windows                   | Bộ công cụ dựng ứng dụng Flutter cho máy tính của Visual Studio                     | `windows/<arch>/<flavor>/runner/Release/`                       |
 | `macos`      | macOS                     | Xcode và công cụ quản lý thành phần phụ thuộc của dự án trên nền tảng Apple         | `macos/Build/Products/Release/butterfly.app`                    |
 | `ios`        | macOS                     | Xcode và công cụ quản lý thành phần phụ thuộc của dự án trên nền tảng Apple         | `ios/iphoneos/Runner.app` (chưa ký)          |
-| `web`        | Linux, Windows hoặc macOS | `wasm-pack` phiên bản 0.15.0 trong PATH             | `web/`, gồm thư viện OneNote Wasm và service worker ngoại tuyến |
+| `web`        | Linux, Windows hoặc macOS | `wasm-pack` trong PATH             | `web/`, gồm thư viện OneNote Wasm và service worker ngoại tuyến |
 
 Chạy các lệnh sau từ thư mục gốc của kho mã và chọn cùng nền tảng cho cả hai bước. Nếu bỏ qua `--platform`, giá trị mặc định là hệ điều hành của máy đang dùng.
 

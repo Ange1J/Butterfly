@@ -29,7 +29,7 @@ Android, Linux, Windows, macOS, iOS і вебверсію. Установіть 
 | `windows`    | Windows                  | Засоби збирання настільних застосунків Flutter у Visual Studio                             | `windows/<arch>/<flavor>/runner/Release/`                                               |
 | `macos`      | macOS                    | Xcode і засоби проєкту для керування залежностями Apple                                    | `macos/Build/Products/Release/butterfly.app`                                            |
 | `ios`        | macOS                    | Xcode і засоби проєкту для керування залежностями Apple                                    | `ios/iphoneos/Runner.app` (без підпису)                              |
-| `web`        | Linux, Windows або macOS | `wasm-pack` 0.15.0 у PATH                                  | `web/`, зокрема бібліотека Wasm для OneNote і службовий процес для роботи без інтернету |
+| `web`        | Linux, Windows або macOS | `wasm-pack` у PATH                                  | `web/`, зокрема бібліотека Wasm для OneNote і службовий процес для роботи без інтернету |
 
 Виконайте ці команди з кореневого каталогу репозиторію, вибравши ту саму платформу для обох
 кроків. Якщо параметр `--platform` пропущено, використовується ОС комп’ютера:

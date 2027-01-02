@@ -26,7 +26,7 @@ Het verpakkingshulpmiddel bereidt de afhankelijkheden online voor en bouwt daarn
 | `windows`    | Windows                 | De Visual Studio-bouwhulpmiddelen voor Flutter-desktopapps                                          | `windows/<arch>/<flavor>/runner/Release/`                                                  |
 | `macos`      | macOS                   | Xcode en de hulpmiddelen voor Apple-afhankelijkheden van het project                                | `macos/Build/Products/Release/butterfly.app`                                               |
 | `ios`        | macOS                   | Xcode en de hulpmiddelen voor Apple-afhankelijkheden van het project                                | `ios/iphoneos/Runner.app` (niet ondertekend)                            |
-| `web`        | Linux, Windows of macOS | `wasm-pack` 0.15.0 in PATH                                          | `web/`, inclusief de Wasm-bibliotheek voor OneNote en de serviceworker voor offlinegebruik |
+| `web`        | Linux, Windows of macOS | `wasm-pack` in PATH                                          | `web/`, inclusief de Wasm-bibliotheek voor OneNote en de serviceworker voor offlinegebruik |
 
 Voer beide opdrachten vanuit de hoofdmap van de repository uit en kies voor beide stappen hetzelfde platform. Zonder `--platform` wordt het besturingssysteem van de host gebruikt.
 

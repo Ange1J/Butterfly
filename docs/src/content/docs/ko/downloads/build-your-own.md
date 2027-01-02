@@ -29,7 +29,7 @@ Android, Linux, Windows, macOS, iOS 및 웹을 지원합니다. `app/pubspec.yam
 | `windows`    | Windows                 | Visual Studio의 Flutter 데스크톱 빌드 도구                            | `windows/<arch>/<flavor>/runner/Release/`             |
 | `macos`      | macOS                   | Xcode 및 프로젝트의 Apple용 의존성 관리 도구                               | `macos/Build/Products/Release/butterfly.app`          |
 | `ios`        | macOS                   | Xcode 및 프로젝트의 Apple용 의존성 관리 도구                               | `ios/iphoneos/Runner.app`(서명되지 않음) |
-| `web`        | Linux, Windows 또는 macOS | PATH에 등록된 `wasm-pack` 0.15.0 | OneNote Wasm 라이브러리와 오프라인 서비스 워커를 포함하는 `web/`          |
+| `web`        | Linux, Windows 또는 macOS | PATH에 등록된 `wasm-pack` | OneNote Wasm 라이브러리와 오프라인 서비스 워커를 포함하는 `web/`          |
 
 저장소 루트에서 다음 명령을 실행하세요.
 두 단계 모두 같은 플랫폼을 선택하세요. `--platform`을 생략하면 호스트 운영체제가 기본값으로 사용됩니다.

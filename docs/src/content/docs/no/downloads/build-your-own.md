@@ -29,7 +29,7 @@ lokale avhengigheter. Det støtter Android, Linux, Windows, macOS, iOS og nettle
 | `windows`    | Windows                    | Byggeverktøy for Flutter-skrivebordsapper i Visual Studio                                        | `windows/<arch>/<flavor>/runner/Release/`                                              |
 | `macos`      | macOS                      | Xcode og prosjektets verktøy for Apple-avhengigheter                                             | `macos/Build/Products/Release/butterfly.app`                                           |
 | `ios`        | macOS                      | Xcode og prosjektets verktøy for Apple-avhengigheter                                             | `ios/iphoneos/Runner.app` (usignert)                                |
-| `web`        | Linux, Windows eller macOS | `wasm-pack` 0.15.0 i PATH                                        | `web/`, inkludert Wasm-biblioteket for OneNote og en service worker for frakoblet bruk |
+| `web`        | Linux, Windows eller macOS | `wasm-pack` i PATH                                        | `web/`, inkludert Wasm-biblioteket for OneNote og en service worker for frakoblet bruk |
 
 Kjør disse kommandoene fra rotmappen i kodelageret og velg samme plattform i begge
 trinn. Utelater du `--platform`, brukes vertsmaskinens operativsystem:

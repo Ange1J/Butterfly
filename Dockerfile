@@ -1,7 +1,8 @@
-FROM rust:1.100.1 AS onenote-tools
+FROM rust:1.101.0 AS onenote-tools
 
+COPY tools/wasm-pack.version /wasm-pack.version
 RUN rustup target add wasm32-unknown-unknown \
-    && cargo install wasm-pack --version 0.15.0 --locked
+    && cargo install wasm-pack --version "$(cat /wasm-pack.version)" --locked
 
 # Install Operating system and dependencies
 FROM ubuntu:26.04 AS builder

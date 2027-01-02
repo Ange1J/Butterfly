@@ -26,7 +26,7 @@ La herramienta de empaquetado separa la preparación de dependencias en línea d
 | `windows`    | Windows                | Herramientas de compilación de Visual Studio para aplicaciones de escritorio de Flutter       | `windows/<arch>/<flavor>/runner/Release/`                                               |
 | `macos`      | macOS                  | Xcode y las herramientas del proyecto para las dependencias de Apple                          | `macos/Build/Products/Release/butterfly.app`                                            |
 | `ios`        | macOS                  | Xcode y las herramientas del proyecto para las dependencias de Apple                          | `ios/iphoneos/Runner.app` (sin firmar)                               |
-| `web`        | Linux, Windows o macOS | `wasm-pack` 0.15.0 en PATH                                    | `web/`, con la biblioteca Wasm de OneNote y el service worker para el modo sin conexión |
+| `web`        | Linux, Windows o macOS | `wasm-pack` en PATH                                    | `web/`, con la biblioteca Wasm de OneNote y el service worker para el modo sin conexión |
 
 Ejecuta estos comandos desde la raíz del repositorio con la misma plataforma para ambos pasos. Si omites `--platform`, se usa el sistema operativo del equipo de compilación.
 

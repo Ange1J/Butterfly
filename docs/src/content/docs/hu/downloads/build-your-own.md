@@ -29,7 +29,7 @@ ugyanazt a Dart-parancsot használhatja. Telepítse a Flutter `app/pubspec.yaml`
 | `windows`    | Windows                         | A Visual Studio asztali Flutter-alkalmazások összeállítására szolgáló eszközei            | `windows/<arch>/<flavor>/runner/Release/`                                                      |
 | `macos`      | macOS                           | Xcode és a projekt Apple-függőségeit kezelő eszközök                                      | `macos/Build/Products/Release/butterfly.app`                                                   |
 | `ios`        | macOS                           | Xcode és a projekt Apple-függőségeit kezelő eszközök                                      | `ios/iphoneos/Runner.app` (aláírás nélkül)                                  |
-| `web`        | Linux, Windows vagy macOS       | A `wasm-pack` 0.15.0 verziója elérhető a PATH útvonalon   | `web/`, benne a OneNote Wasm-könyvtárával és az offline működéshez szükséges service workerrel |
+| `web`        | Linux, Windows vagy macOS       | A `wasm-pack` elérhető a PATH útvonalon   | `web/`, benne a OneNote Wasm-könyvtárával és az offline működéshez szükséges service workerrel |
 
 A tároló gyökérkönyvtárából futtassa ezeket a parancsokat, mindkét
 lépéshez ugyanazt a platformot választva. Ha elhagyja a `--platform` kapcsolót, az alapértelmezés a gazdagép operációs rendszere:

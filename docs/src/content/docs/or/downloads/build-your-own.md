@@ -29,7 +29,7 @@ Android, Linux, Windows, macOS, iOS ଓ ୱେବ୍ ସମର୍ଥିତ। `a
 | `windows`    | Windows                 | Visual Studio ର Flutter ଡେସ୍କଟପ୍ ବିଲ୍ଡ ଉପକରଣ                           | `windows/<arch>/<flavor>/runner/Release/`                    |
 | `macos`      | macOS                   | Xcode ଓ ପ୍ରକଳ୍ପର Apple ନିର୍ଭରତା ଉପକରଣ                                  | `macos/Build/Products/Release/butterfly.app`                 |
 | `ios`        | macOS                   | Xcode ଓ ପ୍ରକଳ୍ପର Apple ନିର୍ଭରତା ଉପକରଣ                                  | `ios/iphoneos/Runner.app` (ସ୍ୱାକ୍ଷର ବିନା) |
-| `web`        | Linux, Windows ବା macOS | PATH ରେ `wasm-pack` 0.15.0             | `web/`, OneNote Wasm ଲାଇବ୍ରେରି ଓ ଅଫଲାଇନ୍ ସର୍ଭିସ୍ ୱର୍କର୍ ସହ   |
+| `web`        | Linux, Windows ବା macOS | PATH ରେ `wasm-pack`             | `web/`, OneNote Wasm ଲାଇବ୍ରେରି ଓ ଅଫଲାଇନ୍ ସର୍ଭିସ୍ ୱର୍କର୍ ସହ   |
 
 ଉଭୟ ପର୍ଯ୍ୟାୟ ପାଇଁ ସମାନ ପ୍ଲାଟଫର୍ମ ବାଛି
 ରିପୋଜିଟୋରିର ମୂଳରୁ ଏହି କମାଣ୍ଡଗୁଡ଼ିକ ଚଲାନ୍ତୁ। ନ ଦେଲେ `--platform` ପାଇଁ ଡିଫଲ୍ଟ ହେଉଛି ହୋଷ୍ଟ OS:

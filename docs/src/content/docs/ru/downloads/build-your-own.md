@@ -26,7 +26,7 @@ title: "Создайте свой собственный"
 | `windows`    | Windows                  | Инструменты Visual Studio для сборки настольных приложений Flutter                              | `windows/<arch>/<flavor>/runner/Release/`                                         |
 | `macos`      | macOS                    | Xcode и используемые в проекте инструменты управления зависимостями для платформ Apple          | `macos/Build/Products/Release/butterfly.app`                                      |
 | `ios`        | macOS                    | Xcode и используемые в проекте инструменты управления зависимостями для платформ Apple          | `ios/iphoneos/Runner.app` (без подписи)                        |
-| `web`        | Linux, Windows или macOS | `wasm-pack` версии 0.15.0 в PATH                                | `web/`, включая библиотеку OneNote для Wasm и сервис-воркер для автономной работы |
+| `web`        | Linux, Windows или macOS | `wasm-pack` в PATH                                | `web/`, включая библиотеку OneNote для Wasm и сервис-воркер для автономной работы |
 
 Выполните эти команды в корне репозитория, выбрав одну и ту же платформу для обоих этапов. Если не указать `--platform`, по умолчанию используется ОС машины, на которой идёт сборка.
 

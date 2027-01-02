@@ -101,6 +101,7 @@ class _ButterflyBuild extends FlutterBuild {
     'tools/pubspec.lock',
     'tools/build_offline.dart',
     'tools/build_onenote_web.dart',
+    if (platform == 'web') 'tools/wasm-pack.version',
     if (file('tools/pubspec_overrides.yaml').existsSync())
       'tools/pubspec_overrides.yaml',
     'api/pubspec.yaml',
@@ -248,9 +249,12 @@ class _ButterflyBuild extends FlutterBuild {
       env,
       capture: true,
     );
-    if (version.trim() != 'wasm-pack 0.15.0') {
+    final requiredVersion = file(
+      'tools/wasm-pack.version',
+    ).readAsStringSync().trim();
+    if (version.trim() != 'wasm-pack $requiredVersion') {
       throw StateError(
-        'Install wasm-pack 0.15.0 before preparing/building web.',
+        'Install wasm-pack $requiredVersion before preparing/building web.',
       );
     }
   }

@@ -29,7 +29,7 @@ title: "בנייה עצמאית"
 | `windows`    | Windows                 | כלי הבנייה של Visual Studio ליישומי Flutter לשולחן העבודה                           | `windows/<arch>/<flavor>/runner/Release/`                           |
 | `macos`      | macOS                   | Xcode וכלי ניהול התלויות של המיזם לפלטפורמות Apple                                  | `macos/Build/Products/Release/butterfly.app`                        |
 | `ios`        | macOS                   | Xcode וכלי ניהול התלויות של המיזם לפלטפורמות Apple                                  | `ios/iphoneos/Runner.app` (ללא חתימה)            |
-| `web`        | Linux, Windows או macOS | `wasm-pack` בגרסה 0.15.0 ב־PATH                     | `web/`, כולל ספריית Wasm של OneNote ו־service worker לעבודה ללא רשת |
+| `web`        | Linux, Windows או macOS | `wasm-pack` ב־PATH                     | `web/`, כולל ספריית Wasm של OneNote ו־service worker לעבודה ללא רשת |
 
 הריצו את הפקודות האלה משורש המאגר ובחרו אותה פלטפורמה לשני
 השלבים. אם משמיטים את `--platform`, ברירת המחדל היא מערכת ההפעלה המארחת:

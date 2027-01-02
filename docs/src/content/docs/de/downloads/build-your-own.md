@@ -26,7 +26,7 @@ Das Paketierungswerkzeug bereitet die Abhängigkeiten online vor. Der anschließ
 | `windows`    | Windows                   | Die Build-Tools von Visual Studio für Flutter-Desktopanwendungen                                        | `windows/<arch>/<flavor>/runner/Release/`                                                             |
 | `macos`      | macOS                     | Xcode und die Projektwerkzeuge zur Verwaltung der Apple-Abhängigkeiten                                  | `macos/Build/Products/Release/butterfly.app`                                                          |
 | `ios`        | macOS                     | Xcode und die Projektwerkzeuge zur Verwaltung der Apple-Abhängigkeiten                                  | `ios/iphoneos/Runner.app` (unsigniert)                                             |
-| `web`        | Linux, Windows oder macOS | `wasm-pack` 0.15.0 im Suchpfad PATH                                     | `web/`, einschließlich der Wasm-Bibliothek für OneNote und des Service Workers für den Offlinebetrieb |
+| `web`        | Linux, Windows oder macOS | `wasm-pack` im Suchpfad PATH                                     | `web/`, einschließlich der Wasm-Bibliothek für OneNote und des Service Workers für den Offlinebetrieb |
 
 Führen Sie die folgenden Befehle im Stammverzeichnis des Repositorys aus. Wählen Sie für beide Schritte dieselbe Plattform. Ohne Angabe von `--platform` wird das Betriebssystem des Build-Rechners verwendet.
 

@@ -29,7 +29,7 @@ one Dart command. Install the Flutter version specified in `app/pubspec.yaml` an
 | `windows` | Windows | Visual Studio's Flutter desktop build tools | `windows/<arch>/<flavor>/runner/Release/` |
 | `macos` | macOS | Xcode and the project's Apple dependency tooling | `macos/Build/Products/Release/butterfly.app` |
 | `ios` | macOS | Xcode and the project's Apple dependency tooling | `ios/iphoneos/Runner.app` (unsigned) |
-| `web` | Linux, Windows, or macOS | `wasm-pack` 0.15.0 on PATH | `web/`, including the OneNote Wasm library and offline service worker |
+| `web` | Linux, Windows, or macOS | `wasm-pack` on PATH | `web/`, including the OneNote Wasm library and offline service worker |
 
 Run these commands from the repository root, choosing the same platform for both
 steps. If omitted, `--platform` defaults to the host OS:

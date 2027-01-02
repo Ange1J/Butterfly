@@ -29,7 +29,7 @@ el web. Instal·la la versió de Flutter indicada a `app/pubspec.yaml` i
 | `windows`    | Windows                | Eines de compilació de Visual Studio per a aplicacions d’escriptori de Flutter                                   | `windows/<arch>/<flavor>/runner/Release/`                                                          |
 | `macos`      | macOS                  | Xcode i les eines del projecte per gestionar dependències d’Apple                                                | `macos/Build/Products/Release/butterfly.app`                                                       |
 | `ios`        | macOS                  | Xcode i les eines del projecte per gestionar dependències d’Apple                                                | `ios/iphoneos/Runner.app` (sense signar)                                        |
-| `web`        | Linux, Windows o macOS | `wasm-pack` 0.15.0 al PATH                                                       | `web/`, amb la biblioteca Wasm del OneNote i el treballador de servei per funcionar sense connexió |
+| `web`        | Linux, Windows o macOS | `wasm-pack` al PATH                                                       | `web/`, amb la biblioteca Wasm del OneNote i el treballador de servei per funcionar sense connexió |
 
 Executa aquestes ordres des de l’arrel del repositori i tria la mateixa plataforma per a tots dos
 passos. Si omets `--platform`, es fa servir el sistema operatiu de l’equip de compilació:

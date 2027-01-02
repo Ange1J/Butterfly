@@ -26,7 +26,7 @@ Narzędzie do tworzenia pakietów oddziela przygotowanie zależności online od 
 | `windows`    | Windows                  | Narzędzia do kompilacji Flutter Visual Studio                               | `windows/<arch>/<flavor>/runner/Release/`                             |
 | `macos`      | macOS                    | Xcode i narzędzia zależności projektu Apple                                 | `macos/Build/Products/Release/butterfly.app`                          |
 | `ios`        | macOS                    | Xcode i narzędzia zależności projektu Apple                                 | `ios/iphoneos/Runner.app` (niepodpisany)           |
-| `web`        | Linux, Windows lub macOS | `wasm-pack` 0.15.0 w PATH                   | `web/`, łącznie z biblioteką OneNote Wasm oraz offline service worker |
+| `web`        | Linux, Windows lub macOS | `wasm-pack` w PATH                   | `web/`, łącznie z biblioteką OneNote Wasm oraz offline service worker |
 
 Uruchom te polecenia w katalogu głównym repozytorium i wybierz tę samą platformę w obu krokach. Jeśli pominiesz `--platform`, zostanie użyty system operacyjny komputera kompilującego.
 

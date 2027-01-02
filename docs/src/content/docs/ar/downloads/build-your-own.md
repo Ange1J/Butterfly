@@ -29,7 +29,7 @@ title: "بناء نسختك الخاصة"
 | `windows`    | Windows                   | أدوات بناء تطبيقات سطح المكتب باستخدام Flutter في Visual Studio                | `windows/<arch>/<flavor>/runner/Release/`                                |
 | `macos`      | macOS                     | Xcode وأدوات إدارة تبعيات Apple الخاصة بالمشروع                                | `macos/Build/Products/Release/butterfly.app`                             |
 | `ios`        | macOS                     | Xcode وأدوات إدارة تبعيات Apple الخاصة بالمشروع                                | `ios/iphoneos/Runner.app` (بلا توقيع)                 |
-| `web`        | Linux أو Windows أو macOS | `wasm-pack` بالإصدار 0.15.0 ضمن PATH           | `web/`، بما في ذلك مكتبة OneNote بصيغة Wasm وعامل الخدمة للعمل دون اتصال |
+| `web`        | Linux أو Windows أو macOS | `wasm-pack` ضمن PATH           | `web/`، بما في ذلك مكتبة OneNote بصيغة Wasm وعامل الخدمة للعمل دون اتصال |
 
 شغّل هذه الأوامر من جذر المستودع، واختر المنصة نفسها في كلتا
 الخطوتين. إذا أغفلت `--platform`، تكون قيمته الافتراضية نظام التشغيل المضيف:

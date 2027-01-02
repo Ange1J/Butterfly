@@ -26,7 +26,7 @@ Pomocný nástroj pro balení odděluje online přípravu závislostí od sestav
 | `windows`    | Windows                   | Nástroje Visual Studia pro sestavení desktopových aplikací ve Flutteru                   | `windows/<arch>/<flavor>/runner/Release/`                                   |
 | `macos`      | macOS                     | Xcode a nástroje projektu pro správu závislostí na platformách Apple                     | `macos/Build/Products/Release/butterfly.app`                                |
 | `ios`        | macOS                     | Xcode a nástroje projektu pro správu závislostí na platformách Apple                     | `ios/iphoneos/Runner.app` (bez podpisu)                  |
-| `web`        | Linux, Windows nebo macOS | `wasm-pack` 0.15.0 dostupný přes PATH                    | `web/` včetně knihovny OneNote pro Wasm a service workeru pro práci offline |
+| `web`        | Linux, Windows nebo macOS | `wasm-pack` dostupný přes PATH                    | `web/` včetně knihovny OneNote pro Wasm a service workeru pro práci offline |
 
 Spusťte tyto příkazy z kořenového adresáře repozitáře. V obou krocích zvolte stejnou platformu. Pokud parametr `--platform` vynecháte, použije se operační systém hostitele.
 

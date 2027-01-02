@@ -15,7 +15,7 @@ analizorul OneNote generat în `app/web/pkg`.
 
 ```bash
 rustup target add wasm32-unknown-unknown
-cargo install wasm-pack --version 0.15.0 --locked
+cargo install wasm-pack --version "$(cat tools/wasm-pack.version)" --locked
 dart pub get -C tools
 cd app
 flutter pub get

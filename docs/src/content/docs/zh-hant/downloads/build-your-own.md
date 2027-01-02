@@ -26,7 +26,7 @@ title: "自行建置"
 | `windows`    | Windows               | Visual Studio 中用於建置 Flutter 桌面應用程式的工具                        | `windows/<arch>/<flavor>/runner/Release/`          |
 | `macos`      | macOS                 | Xcode 與專案使用的 Apple 平台相依套件管理工具                                | `macos/Build/Products/Release/butterfly.app`       |
 | `ios`        | macOS                 | Xcode 與專案使用的 Apple 平台相依套件管理工具                                | `ios/iphoneos/Runner.app`（未簽署）                     |
-| `web`        | Linux、Windows 或 macOS | PATH 中可用的 `wasm-pack` 0.15.0 | `web/`，包含 OneNote Wasm 程式庫與支援離線使用的 Service Worker  |
+| `web`        | Linux、Windows 或 macOS | PATH 中可用的 `wasm-pack` | `web/`，包含 OneNote Wasm 程式庫與支援離線使用的 Service Worker  |
 
 在存放庫根目錄執行以下指令，兩個步驟都要選用相同的平台。若省略 `--platform`，預設使用主機的作業系統。
 

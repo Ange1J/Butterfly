@@ -29,7 +29,7 @@ title: "Μεταγλώττιση δικής σας έκδοσης"
 | `windows`    | Windows                | Εργαλεία του Visual Studio για μεταγλώττιση εφαρμογών Flutter για υπολογιστές                   | `windows/<arch>/<flavor>/runner/Release/`                                                          |
 | `macos`      | macOS                  | Xcode και εργαλεία διαχείρισης εξαρτήσεων του έργου για πλατφόρμες Apple                        | `macos/Build/Products/Release/butterfly.app`                                                       |
 | `ios`        | macOS                  | Xcode και εργαλεία διαχείρισης εξαρτήσεων του έργου για πλατφόρμες Apple                        | `ios/iphoneos/Runner.app` (χωρίς υπογραφή)                                      |
-| `web`        | Linux, Windows ή macOS | `wasm-pack` έκδοσης 0.15.0 στο PATH                             | `web/`, μαζί με τη βιβλιοθήκη Wasm του OneNote και το service worker για λειτουργία εκτός σύνδεσης |
+| `web`        | Linux, Windows ή macOS | `wasm-pack` στο PATH                             | `web/`, μαζί με τη βιβλιοθήκη Wasm του OneNote και το service worker για λειτουργία εκτός σύνδεσης |
 
 Εκτελέστε αυτές τις εντολές από τη ρίζα του αποθετηρίου επιλέγοντας την ίδια πλατφόρμα και στα δύο
 βήματα. Αν παραλείψετε το `--platform`, χρησιμοποιείται το λειτουργικό σύστημα του υπολογιστή μεταγλώττισης:

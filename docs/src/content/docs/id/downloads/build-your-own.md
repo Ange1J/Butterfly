@@ -29,7 +29,7 @@ satu perintah Dart. Pasang versi Flutter yang ditentukan di `app/pubspec.yaml` d
 | `windows`    | Windows                        | Alat build Flutter untuk desktop dari Visual Studio                                        | `windows/<arch>/<flavor>/runner/Release/`                         |
 | `macos`      | macOS                          | Xcode dan alat pengelolaan dependensi Apple yang digunakan proyek                          | `macos/Build/Products/Release/butterfly.app`                      |
 | `ios`        | macOS                          | Xcode dan alat pengelolaan dependensi Apple yang digunakan proyek                          | `ios/iphoneos/Runner.app` (tanpa tanda tangan) |
-| `web`        | Linux, Windows, atau macOS     | `wasm-pack` 0.15.0 tersedia di PATH                        | `web/`, termasuk pustaka Wasm OneNote dan service worker luring   |
+| `web`        | Linux, Windows, atau macOS     | `wasm-pack` tersedia di PATH                        | `web/`, termasuk pustaka Wasm OneNote dan service worker luring   |
 
 Jalankan perintah berikut dari direktori akar repositori dan pilih platform yang sama untuk kedua
 tahap. Jika `--platform` dihilangkan, sistem operasi komputer tempat build dijalankan akan digunakan.

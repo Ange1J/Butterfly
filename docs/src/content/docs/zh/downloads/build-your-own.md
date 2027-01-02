@@ -26,7 +26,7 @@ title: "建立你自己的"
 | `windows`    | Windows               | Visual Studio 中用于构建 Flutter 桌面应用的工具                          | `windows/<arch>/<flavor>/runner/Release/`          |
 | `macos`      | macOS                 | Xcode 和项目使用的 Apple 平台依赖管理工具                                  | `macos/Build/Products/Release/butterfly.app`       |
 | `ios`        | macOS                 | Xcode 和项目使用的 Apple 平台依赖管理工具                                  | `ios/iphoneos/Runner.app`（未签名）                     |
-| `web`        | Linux、Windows 或 macOS | PATH 中可用的 `wasm-pack` 0.15.0 | `web/`，包括 OneNote Wasm 库和支持离线使用的 Service Worker    |
+| `web`        | Linux、Windows 或 macOS | PATH 中可用的 `wasm-pack` | `web/`，包括 OneNote Wasm 库和支持离线使用的 Service Worker    |
 
 在仓库根目录下运行以下命令，两个步骤都要选择同一平台。省略 `--platform` 时，默认使用主机操作系统。
 

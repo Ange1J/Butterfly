@@ -29,7 +29,7 @@ jedne Dart komande. Instalirajte verziju Fluttera navedenu u `app/pubspec.yaml` 
 | `windows`    | Windows                  | Alati iz okruženja Visual Studio za izgradnju Flutter aplikacija za računare                | `windows/<arch>/<flavor>/runner/Release/`                                      |
 | `macos`      | macOS                    | Xcode i projektni alati za upravljanje zavisnostima na Apple platformama                    | `macos/Build/Products/Release/butterfly.app`                                   |
 | `ios`        | macOS                    | Xcode i projektni alati za upravljanje zavisnostima na Apple platformama                    | `ios/iphoneos/Runner.app` (bez potpisa)                     |
-| `web`        | Linux, Windows ili macOS | `wasm-pack` 0.15.0 u promenljivoj PATH                      | `web/`, uključujući OneNote Wasm biblioteku i servisni proces za rad van mreže |
+| `web`        | Linux, Windows ili macOS | `wasm-pack` u promenljivoj PATH                      | `web/`, uključujući OneNote Wasm biblioteku i servisni proces za rad van mreže |
 
 Pokrenite ove komande iz korena repozitorijuma i izaberite istu platformu za oba
 koraka. Ako izostavite `--platform`, koristi se operativni sistem domaćina:

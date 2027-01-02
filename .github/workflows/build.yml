@@ -490,7 +490,7 @@ jobs:
           pub-cache-path: ${{ github.workspace }}/.offline-build/macos/pub-cache
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       - name: ✅ Enable platforms
         run: flutter config --enable-macos-desktop
       - name: 📦 Get helper dependencies
@@ -936,7 +936,7 @@ jobs:
       - name: Setup Fastlane
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0.10"
+          ruby-version: "4.1.0"
           bundler-cache: true
           working-directory: app/android
       - name: 🚀 Deploy to Play Store

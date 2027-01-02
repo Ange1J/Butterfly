@@ -29,7 +29,7 @@ een Dart-opdrag. Installeer die Flutter-weergawe wat in `app/pubspec.yaml` aange
 | `windows`    | Windows                 | Visual Studio se bounutsgoed vir Flutter-werkskermtoepassings                           | `windows/<arch>/<flavor>/runner/Release/`                                |
 | `macos`      | macOS                   | Xcode en die projek se nutsgoed vir Apple-afhanklikhede                                 | `macos/Build/Products/Release/butterfly.app`                             |
 | `ios`        | macOS                   | Xcode en die projek se nutsgoed vir Apple-afhanklikhede                                 | `ios/iphoneos/Runner.app` (ongeteken)                 |
-| `web`        | Linux, Windows of macOS | `wasm-pack` 0.15.0 op PATH                              | `web/`, insluitend die OneNote-Wasm-biblioteek en die vanlyn dienswerker |
+| `web`        | Linux, Windows of macOS | `wasm-pack` op PATH                              | `web/`, insluitend die OneNote-Wasm-biblioteek en die vanlyn dienswerker |
 
 Voer hierdie opdragte vanuit die wortelgids van die repositorium uit en kies dieselfde platform vir albei
 stappe. As jy `--platform` weglaat, word die gasheerstelsel se bedryfstelsel by verstek gebruik:

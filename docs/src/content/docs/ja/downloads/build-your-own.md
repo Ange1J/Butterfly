@@ -26,7 +26,7 @@ title: "自分で作ってください"
 | `windows`    | Windows                   | Visual Studio の Flutter デスクトップアプリ用ビルドツール                       | `windows/<arch>/<flavor>/runner/Release/`          |
 | `macos`      | macOS                     | Xcode とプロジェクトで使用する Apple 向けの依存関係管理ツール                          | `macos/Build/Products/Release/butterfly.app`       |
 | `ios`        | macOS                     | Xcode とプロジェクトで使用する Apple 向けの依存関係管理ツール                          | `ios/iphoneos/Runner.app`（未署名）                     |
-| `web`        | Linux、Windows、macOS のいずれか | PATH に登録した `wasm-pack` 0.15.0  | `web/`（OneNote の Wasm ライブラリとオフライン用サービスワーカーを含む）     |
+| `web`        | Linux、Windows、macOS のいずれか | PATH に登録した `wasm-pack`  | `web/`（OneNote の Wasm ライブラリとオフライン用サービスワーカーを含む）     |
 
 リポジトリのルートで次のコマンドを実行し、両方の手順で同じプラットフォームを指定します。 `--platform` を省略すると、ホストの OS が使用されます。
 

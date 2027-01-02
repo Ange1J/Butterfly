@@ -26,7 +26,7 @@ title: "คอมไพล์เอง"
 | `windows`    | Windows                   | เครื่องมือบิลด์แอปเดสก์ท็อป Flutter ของ Visual Studio                              | `windows/<arch>/<flavor>/runner/Release/`                             |
 | `macos`      | macOS                     | Xcode และเครื่องมือจัดการแพ็กเกจที่โครงการใช้บนแพลตฟอร์ม Apple                     | `macos/Build/Products/Release/butterfly.app`                          |
 | `ios`        | macOS                     | Xcode และเครื่องมือจัดการแพ็กเกจที่โครงการใช้บนแพลตฟอร์ม Apple                     | `ios/iphoneos/Runner.app` (ยังไม่ลงนาม)            |
-| `web`        | Linux, Windows หรือ macOS | `wasm-pack` รุ่น 0.15.0 ใน PATH                    | `web/` รวมไลบรารี OneNote Wasm และเซอร์วิสเวิร์กเกอร์สำหรับใช้ออฟไลน์ |
+| `web`        | Linux, Windows หรือ macOS | `wasm-pack` ใน PATH                    | `web/` รวมไลบรารี OneNote Wasm และเซอร์วิสเวิร์กเกอร์สำหรับใช้ออฟไลน์ |
 
 เรียกใช้คำสั่งเหล่านี้จากรากของที่เก็บโค้ด โดยเลือกแพลตฟอร์มเดียวกันทั้งสองขั้นตอน หากละ `--platform` ไว้ จะใช้ระบบปฏิบัติการของเครื่องที่บิลด์เป็นค่าเริ่มต้น
 

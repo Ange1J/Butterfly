@@ -26,7 +26,7 @@ A ferramenta de criação de pacotes separa a preparação online das dependênc
 | `windows`    | Windows                 | Ferramentas de compilação do Visual Studio para aplicações Flutter de desktop                                   | `windows/<arch>/<flavor>/runner/Release/`                                          |
 | `macos`      | macOS                   | Xcode e ferramentas do projeto para as dependências da Apple                                                    | `macos/Build/Products/Release/butterfly.app`                                       |
 | `ios`        | macOS                   | Xcode e ferramentas do projeto para as dependências da Apple                                                    | `ios/iphoneos/Runner.app` (sem assinatura)                      |
-| `web`        | Linux, Windows ou macOS | `wasm-pack` 0.15.0 no PATH                                                      | `web/`, incluindo a biblioteca Wasm do OneNote e o service worker para uso offline |
+| `web`        | Linux, Windows ou macOS | `wasm-pack` no PATH                                                      | `web/`, incluindo a biblioteca Wasm do OneNote e o service worker para uso offline |
 
 Execute estes comandos na raiz do repositório, escolhendo a mesma plataforma nas duas etapas. Se omitir `--platform`, será usado o sistema operativo do computador de compilação.
 

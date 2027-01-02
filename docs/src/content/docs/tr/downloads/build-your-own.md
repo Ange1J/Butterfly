@@ -26,7 +26,7 @@ Paketleme aracı, bağımlılıkları çevrimiçi hazırlama ve yerel bağımlı
 | `windows`    | Windows                   | Visual Studio’nun Flutter masaüstü derleme araçları                                         | `windows/<arch>/<flavor>/runner/Release/`                         |
 | `macos`      | macOS                     | Xcode ve projenin Apple platformları için kullandığı bağımlılık araçları                    | `macos/Build/Products/Release/butterfly.app`                      |
 | `ios`        | macOS                     | Xcode ve projenin Apple platformları için kullandığı bağımlılık araçları                    | `ios/iphoneos/Runner.app` (imzasız)            |
-| `web`        | Linux, Windows veya macOS | PATH üzerinde `wasm-pack` 0.15.0                            | OneNote Wasm kitaplığı ve çevrimdışı hizmet çalışanı dahil `web/` |
+| `web`        | Linux, Windows veya macOS | PATH üzerinde `wasm-pack`                            | OneNote Wasm kitaplığı ve çevrimdışı hizmet çalışanı dahil `web/` |
 
 Bu komutları depo kök dizininde çalıştırın. Her iki adımda da aynı platformu seçin. `--platform` belirtilmezse varsayılan olarak derleme sisteminin işletim sistemi kullanılır.
 

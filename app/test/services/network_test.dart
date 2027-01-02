@@ -108,7 +108,7 @@ void main() {
     );
     const token = 'test-access-token';
     final commands = <SwampCommand>[];
-    final roomId = Uint8List.fromList([1, 2, 3]);
+    final roomId = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
     final document = Uint8List.fromList([4, 5, 6]);
     late SwampConnection hostConnection;
     var allowGuest = false;

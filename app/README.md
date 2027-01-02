@@ -78,11 +78,11 @@ the Play App Bundle.
 
 ## Web builds with OneNote and offline support
 
-Install [Rust with rustup](https://rustup.rs) and prepare the web tools once.
+Install [Rust with rustup](https://rustup.rs) and prepare the web tools once from the repository root.
 
 ```bash
 rustup target add wasm32-unknown-unknown
-cargo install wasm-pack --version 0.15.0 --locked
+cargo install wasm-pack --version "$(cat tools/wasm-pack.version)" --locked
 ```
 
 From the repository root, build the OneNote parser before Flutter copies the

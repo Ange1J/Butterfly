@@ -26,7 +26,7 @@ Paketeringsverktyget delar upp arbetet i två steg. Först förbereds beroendena
 | `windows`    | Windows                    | Visual Studios byggverktyg för Flutter-appar på datorn                                    | `windows/<arch>/<flavor>/runner/Release/`                                                  |
 | `macos`      | macOS                      | Xcode och projektets verktyg för att hantera beroenden för Apple-plattformar              | `macos/Build/Products/Release/butterfly.app`                                               |
 | `ios`        | macOS                      | Xcode och projektets verktyg för att hantera beroenden för Apple-plattformar              | `ios/iphoneos/Runner.app` (osignerad)                                   |
-| `web`        | Linux, Windows eller macOS | `wasm-pack` 0.15.0 i PATH                                 | `web/`, inklusive OneNote-biblioteket för Wasm och en service worker för offlineanvändning |
+| `web`        | Linux, Windows eller macOS | `wasm-pack` i PATH                                 | `web/`, inklusive OneNote-biblioteket för Wasm och en service worker för offlineanvändning |
 
 Kör kommandona från kodförrådets rot och välj samma plattform i båda stegen. Om du utelämnar `--platform` används värddatorns operativsystem.
 
